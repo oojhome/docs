@@ -13,7 +13,7 @@ cd ~/gitops
 nix develop
 ```
 
-The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `cocogitto`, `gh`, `deploy-rs`, `sops`, `age`, and `ssh-to-age`. Entering it also installs the git hooks.
+The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `cocogitto`, `gh`, `deploy-rs`, `sops`, and `age`. Entering it also installs the git hooks.
 
 ## Repositories
 
@@ -30,6 +30,7 @@ The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `cocogi
 | `just check` | Evaluate NixOS configurations and dev shell |
 | `just lint` | Run `statix` and `deadnix` |
 | `just test` | Run `check` + `lint` |
+| `just edit-secrets` | Edit encrypted host secrets with SOPS |
 | `just switch <host>` | Manually switch the current machine (bootstrap/recovery only; prompts) |
 | `just commits` | Check Conventional Commits on the branch |
 
