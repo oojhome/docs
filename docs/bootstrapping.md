@@ -17,27 +17,35 @@
    nix develop
    ```
 
-3. If this is a new host identity, enroll its SSH host public key in SOPS before switching (see [Secrets and backups](secrets-and-backups.md#rotating-to-a-new-host-identity)):
+3. Start the host and its full VMs:
 
    ```sh
-   cat /etc/ssh/ssh_host_ed25519_key.pub
-   # add that ssh-ed25519 line to .sops.yaml, then:
-   sops updatekeys secrets/homelab.yaml
+   just switch homelab-wsl
    ```
 
-   Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow.
+   `just switch` prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs full QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11–13` on `virbr0`) and `ops` (`10.0.0.21`). Host switches rebuild the base images but do not restart running VMs (`restartIfChanged = false`); guest updates go through `deploy-rs`. Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests match only `en*` for their static network config, and k3s ports are open.
 
-4. Bootstrap the host and cluster:
+4. On a fresh cluster, enroll the k3s VM SSH host keys in SOPS:
 
    ```sh
-   just bootstrap
+   for h in kube-1 kube-2 kube-3; do
+     ssh -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@$h \
+       cat /etc/ssh/ssh_host_ed25519_key.pub
+   done
    ```
 
-   `just bootstrap` runs the guarded `just switch homelab-wsl` (prints a warning and requires typing `yes`), then waits for all nodes from `guests/inventory.nix` to be Ready, the Flux Kustomization to be Ready, and the `hello` deployment to roll out. It prints `just status` when done.
+   Add those `ssh-ed25519` lines to `.sops.yaml`, then re-wrap the secrets and deploy the updated closures:
 
-   The WSL host imports the microVM host module and starts `kube-1/2/3` (QEMU/KVM, static IPs `10.0.0.11–13` on `virbr0`), plus the full QEMU VM `ops` (`10.0.0.21`, own writable disk/store, updated with `just deploy ops`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"`, forced `firewall.service`, no `vhost-net`, only `/run/k3s-token` mounted into guests, guest static network matching `en*` only, and k3s ports open.
+   ```sh
+   sops updatekeys --yes secrets/homelab.yaml
+   just deploy kube-1
+   just deploy kube-2
+   just deploy kube-3
+   ```
 
-5. Inspect the cluster:
+   Each k3s VM decrypts `k3s_cluster_token` with its own SSH host key. `ops` does not need secrets for now. Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow.
+
+5. Refresh kubeconfig and inspect the cluster:
 
    ```sh
    just kubeconfig
@@ -45,7 +53,9 @@
    just status
    ```
 
-   `just kubeconfig` fetches the kubeconfig from the bootstrap node in `guests/inventory.nix`, rewrites the server to that node's IP, and writes `~/.kube/homelab.yaml` with mode `0600`. It skips SSH host-key checking because guest host keys live on the disposable `/var` volume.
+   `just kubeconfig` fetches the kubeconfig from the bootstrap node in `guests/inventory.nix`, rewrites the server to that node's IP, and writes `~/.kube/homelab.yaml` with mode `0600`. It skips SSH host-key checking because guest host keys live on their VM disks.
+
+   On an existing cluster whose VM host keys are already enrolled, `just bootstrap` runs the guarded switch and waits for the k3s nodes, Flux, and `hello` in one command.
 
 ## Automatic Flux bootstrap
 
@@ -55,14 +65,15 @@ The service re-applies the pinned manifests on every boot, which heals partial i
 
 Flux watches the public `k8s` repo over HTTPS — no deploy key or GitHub App is needed.
 
-## Adding a microVM guest
+## Adding a VM
 
-- Add the node's IP, MAC, size, and bootstrap flag to `guests/inventory.nix`.
-- Add an explicit `nixosConfigurations.<name>` block in `flake.nix` importing `guests/base.nix`, `guests/microvm.nix`, and the role module (for example `guests/k3s.nix`).
-- The host derives `microvm.vms`, `extraHosts`, bridge address, and network from the inventory.
+- Add the VM's IP, MAC, vCPU, memory, and disk size to `guests/inventory.nix` (include a `bootstrap` flag for k3s nodes).
+- Add an explicit `nixosConfigurations.<name>` block in `flake.nix` importing the disk-image module, qemu-guest profile, `guests/base.nix`, `guests/fullvm.nix`, and any role module (`guests/k3s.nix`).
+- Add its `deploy.nodes.<name>` entry if it should be updated with `deploy-rs`.
+- The host derives the VM service, tap interface, bridge/NAT config, and `/etc/hosts` entry from the inventory.
 
 ## Host identity
 
-Every host has an SSH host key (on `homelab-wsl` at `/etc/ssh/ssh_host_ed25519_key`). That key is also the SOPS/age decryption identity for host secrets; `modules/secrets.nix` derives the key path from `config.services.openssh.hostKeys`. It is **not** stored in Nix, git, CI-built images, or the Nix store.
+Every VM has its own SSH host key on its writable disk (`/etc/ssh/ssh_host_ed25519_key`). For k3s VMs that key is also the SOPS/age decryption identity for `k3s_cluster_token`; `modules/secrets.nix` derives the key path from `config.services.openssh.hostKeys`. Keys are **not** stored in Nix, git, CI-built images, or the Nix store.
 
-Back up the admin key (`~/.ssh/id_ed25519`) offline: it can decrypt every secret and rekey host recipients. Back up host keys separately for SSH identity and `deploy-rs` trust. See [Secrets and backups](secrets-and-backups.md).
+Back up the admin key (`~/.ssh/id_ed25519`) offline: it can decrypt every secret and rekey recipients. See [Secrets and backups](secrets-and-backups.md).
