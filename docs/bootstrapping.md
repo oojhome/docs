@@ -17,13 +17,15 @@
    nix develop
    ```
 
-3. Start the host and its full VMs:
+3. Start the host and its VMs:
 
    ```sh
    just switch homelab-wsl
    ```
 
-   `just switch` prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs full QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11–13` on `virbr0`) and `ops` (`10.0.0.21`). Host switches rebuild the base images but do not restart running VMs (`restartIfChanged = false`); guest updates go through `deploy-rs`. Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests match only `en*` for their static network config, and k3s ports are open.
+   `just switch` prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11–13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests match only `en*` for their static network config, and k3s ports are open.
+
+   The host's manual switch installs `comin` and updates the VM base images. Host switches do not restart running VMs (`restartIfChanged = false`). Fresh VMs built from the updated base image include `comin`; existing VM disks need one manual `just deploy` to install it.
 
 4. On a fresh cluster, enroll the k3s VM SSH host keys in SOPS:
 
@@ -43,7 +45,7 @@
    just deploy kube-3
    ```
 
-   Each k3s VM decrypts `k3s_cluster_token` with its own SSH host key. `ops` does not need secrets for now. Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow.
+   These `just deploy` calls are manual break-glass deploys using `deploy-rs`; they also seed `comin` into existing VM disks. Each k3s VM decrypts `k3s_cluster_token` with its own SSH host key. Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow.
 
 5. Refresh kubeconfig and inspect the cluster:
 
@@ -57,6 +59,19 @@
 
    On an existing cluster whose VM host keys are already enrolled, `just bootstrap` runs the guarded switch and waits for the k3s nodes, Flux, and `hello` in one command.
 
+## Deploying with comin
+
+The host and all kube VMs run `comin`. It polls `https://github.com/oojhome/gitops.git` every 60 seconds and activates the matching `nixosConfigurations.<hostname>`:
+
+- `main` → `switch` (installs the bootloader entry and activates)
+- `testing-<hostname>` → `test` (leaves the bootloader untouched, so a reboot returns to the previous generation)
+
+For risky changes, push a branch such as `testing-kube-1` based on `main`. Once it works, merge it into `main` to roll out normally. A fresh change is picked up on the next poll.
+
+`comin` does not yet detect post-deploy failures or roll back automatically. If a `main` deployment breaks a node, recover through a follow-up commit, console/boot menu, or manual generation selection. `deploy-rs` (`just deploy <node>`) remains the manual break-glass path with magic rollback. Kernel/bootloader changes are staged and need a controlled reboot; comin never reboots automatically.
+
+The public repo needs no Git credentials. If the repo becomes private, provide a read token through a `sops-nix` secret and point `services.comin.remotes.*.auth.access_token_path` at it.
+
 ## Automatic Flux bootstrap
 
 `kube-1` runs a NixOS oneshot service that waits for the local k3s API, applies the pinned Flux components with server-side apply, waits for the Flux CRDs to be Established, then applies the sync objects. The manifests come from the flake-locked `k8s` input, so bootstrap is pinned in Nix and needs no runtime GitHub fetch or manual `kubectl apply`.
@@ -68,8 +83,9 @@ Flux watches the public `k8s` repo over HTTPS — no deploy key or GitHub App is
 ## Adding a VM
 
 - Add the VM's IP, MAC, vCPU, memory, and disk size to `guests/inventory.nix` (include a `bootstrap` flag for k3s nodes).
-- Add an explicit `nixosConfigurations.<name>` block in `flake.nix` importing the disk-image module, qemu-guest profile, `guests/base.nix`, `guests/fullvm.nix`, and any role module (`guests/k3s.nix`).
-- Add its `deploy.nodes.<name>` entry if it should be updated with `deploy-rs`.
+- Add an explicit `nixosConfigurations.<name>` block in `flake.nix` importing the disk-image module, qemu-guest profile, `guests/base.nix`, `guests/vm.nix`, and any role module (`guests/k3s.nix`).
+- Add its `deploy.nodes.<name>` entry if it should also be available for manual break-glass `deploy-rs` deployments.
+- `guests/base.nix` already enables `comin`; make sure `networking.hostName` matches the flake attr (or set `services.comin.hostname` explicitly).
 - The host derives the VM service, tap interface, bridge/NAT config, and `/etc/hosts` entry from the inventory.
 
 ## Host identity

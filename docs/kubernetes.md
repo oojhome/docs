@@ -2,9 +2,9 @@
 
 ## Cluster
 
-- 3 k3s server nodes (`kube-1/2/3`) with embedded etcd, running as full QEMU VMs on `homelab-wsl`.
+- 3 k3s server nodes (`kube-1/2/3`) with embedded etcd, running as QEMU VMs on `homelab-wsl`.
 - Topology (IPs, MACs, gateway, CIDR, CPU/memory/disk sizes) lives in `guests/inventory.nix`; currently `10.0.0.11–13` with `kube-1` initializing the cluster.
-- `ops` is a fourth full QEMU VM (`10.0.0.21`) used for deploy-rs testing/ops work.
+- Each kube VM runs `comin` for host-level NixOS updates (`testing-<hostname>` branches use `test`, `main` uses `switch`).
 
 ## Flux
 
