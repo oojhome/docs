@@ -2,30 +2,23 @@
 
 ## How secrets are managed
 
-Host secrets are managed with `sops-nix` in `oojhome/gitops`. Encrypted secrets live in `secrets/homelab.yaml`, and `.sops.yaml` declares the age recipients:
+Host secrets are managed with `sops-nix` in `oojhome/gitops`. Encrypted secrets live in `secrets/homelab.yaml`, and `.sops.yaml` lists raw SSH public-key recipients:
 
-- **host** — derived from the host's `/etc/ssh/ssh_host_ed25519_key`
-- **admin** — derived from the admin user's `~/.ssh/id_ed25519`
+- **host** — `/etc/ssh/ssh_host_ed25519_key.pub`
+- **admin** — `~/.ssh/id_ed25519.pub`
 
-On the host, `sops-nix` decrypts using `sops.age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ]`. No `/var/lib/sops-nix` key is created.
+So `.sops.yaml` stays in the `gitops` repo (it configures the SOPS CLI recipients); `modules/secrets.nix` is the NixOS/sops-nix runtime configuration.
 
-Get an age recipient from an SSH public key:
-
-```sh
-ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub
-ssh-to-age < ~/.ssh/id_ed25519.pub
-```
+On the host, `sops-nix` decrypts using `sops.age.sshKeyFile = "/etc/ssh/ssh_host_ed25519_key"` (native SSH support in age). No key conversion and no `/var/lib/sops-nix` key is created.
 
 ## Editing secrets
 
-Convert your admin SSH key to an age key once, then edit with `sops` from the gitops dev shell:
+From the gitops dev shell, SOPS automatically uses `~/.ssh/id_ed25519`:
 
 ```sh
-mkdir -p ~/.config/sops/age
 cd ~/gitops
-nix develop . --command bash -c \
-  'ssh-to-age -private-key -i ~/.ssh/id_ed25519 > ~/.config/sops/age/keys.txt'
-chmod 600 ~/.config/sops/age/keys.txt
+nix develop . --command just edit-secrets
+# or directly:
 nix develop . --command sops secrets/homelab.yaml
 ```
 
@@ -49,13 +42,13 @@ Basic backup commands (run on the host):
 ```sh
 umask 077
 tar -C /etc/ssh -czf - ssh_host_ed25519_key ssh_host_ed25519_key.pub \
-  | age -r <admin-age-recipient> -o homelab-host-identity.tar.gz.age
+  | age -r "<admin-ssh-public-key>" -o homelab-host-identity.tar.gz.age
 ```
 
 Recovery on a new host:
 
 - **Keep the old identity:** restore `ssh_host_ed25519_key` and `.pub` into `/etc/ssh/` as `root:root` with modes `0600`/`0644` before deploying secrets.
-- **Rotate to a new host identity:** derive the new age recipient with `ssh-to-age`, add it to `.sops.yaml`, and run:
+- **Rotate to a new host identity:** add the new `/etc/ssh/ssh_host_ed25519_key.pub` line to `.sops.yaml`, then run:
 
   ```sh
   nix develop . --command sops updatekeys secrets/homelab.yaml
