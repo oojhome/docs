@@ -31,6 +31,8 @@ nix develop . --command sops secrets/homelab.yaml
 
 Declare each secret in a NixOS module with `sops.secrets.<name> = { ... };` and reference `config.sops.secrets.<name>.path`.
 
+`secrets/homelab.yaml` currently contains `k3s_cluster_token`, used by the three k3s nodes. The host stages it as a regular file at `/run/k3s-token/token` and shares only that directory read-only with the guests (via virtiofs). Never mount the full `/run/secrets` tree into a guest.
+
 ## Backups and recovery
 
 The host SSH key and admin SSH key are bootstrap identities; they must be backed up out of band. Never commit private keys to git or bake them into disk images.
