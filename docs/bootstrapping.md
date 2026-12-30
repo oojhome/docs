@@ -35,7 +35,7 @@
 
    `just bootstrap` runs the guarded `just switch homelab-wsl` (prints a warning and requires typing `yes`), then waits for all nodes from `guests/inventory.nix` to be Ready, the Flux Kustomization to be Ready, and the `hello` deployment to roll out. It prints `just status` when done.
 
-   The WSL host imports the microVM host module and starts `kube-1/2/3` (QEMU/KVM, static IPs `10.0.0.11–13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"`, forced `firewall.service`, no `vhost-net`, only `/run/k3s-token` mounted into guests, guest static network matching `en*` only, and k3s ports open.
+   The WSL host imports the microVM host module and starts `kube-1/2/3` (QEMU/KVM, static IPs `10.0.0.11–13` on `virbr0`), plus the full QEMU VM `ops` (`10.0.0.21`, own writable disk/store, updated with `just deploy ops`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"`, forced `firewall.service`, no `vhost-net`, only `/run/k3s-token` mounted into guests, guest static network matching `en*` only, and k3s ports open.
 
 5. Inspect the cluster:
 
