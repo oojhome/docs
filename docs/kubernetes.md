@@ -3,14 +3,16 @@
 ## Cluster
 
 - 3 k3s server nodes (`kube-1/2/3`) with embedded etcd, running as microVMs on `homelab-wsl`.
-- Static IPs `10.0.0.11`, `10.0.0.12`, `10.0.0.13`.
-- `kube-1` initializes the cluster; `kube-2/3` join `https://10.0.0.11:6443`.
+- Topology (IPs, MACs, gateway, CIDR, node size, bootstrap node) lives in `guests/inventory.nix`; currently `10.0.0.11–13` with `kube-1` initializing the cluster.
+- Guest configuration is split into generic `guests/microvm.nix` plumbing and role modules (`guests/k3s.nix`, `guests/k3s-bootstrap.nix`).
 
 ## Flux
 
 - `oojhome/k8s` holds the pinned Flux v2.10.2 install (`gotk-components.yaml`), sync objects, and apps under `clusters/homelab/`.
-- Bootstrap is a one-time `kubectl apply` (see [Bootstrapping](bootstrapping.md#host-setup)).
-- Flux reconciles `clusters/homelab` on `main` every 10 minutes (and on source changes).
+- `oojhome/gitops` pins `k8s` as a non-flake flake input. On every boot, `kube-1` waits for the k3s API, applies the pinned `gotk-components.yaml` with server-side apply, waits for the Flux CRDs, then applies `gotk-sync.yaml`. No manual `kubectl apply` is needed.
+- The host bootstrap owns `flux-system`; Flux's root Kustomization only reconciles `clusters/homelab/apps`. There is one owner, so upgrades do not fight over fields.
+- Flux watches `oojhome/k8s` `main` and reconciles apps every minute (and on source changes).
+- To upgrade Flux, regenerate `gotk-components.yaml` in `k8s`, merge it, then run `just update-k8s` and switch the host (`just bootstrap` or `just switch homelab-wsl`).
 
 ## Applications
 

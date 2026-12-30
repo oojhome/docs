@@ -1,6 +1,6 @@
 # Bootstrapping the WSL cluster
 
-## Host setup
+## Fresh WSL host
 
 1. Enable flakes for the bootstrap shell:
 
@@ -17,48 +17,52 @@
    nix develop
    ```
 
-3. Apply the WSL host configuration:
+3. If this is a new host identity, enroll its SSH host public key in SOPS before switching (see [Secrets and backups](secrets-and-backups.md#rotating-to-a-new-host-identity)):
 
    ```sh
-   just switch homelab-wsl
+   cat /etc/ssh/ssh_host_ed25519_key.pub
+   # add that ssh-ed25519 line to .sops.yaml, then:
+   sops updatekeys secrets/homelab.yaml
    ```
 
-   `just switch` prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The WSL host imports the microVM host module and starts `kube-1/2/3` (QEMU/KVM, static IPs `10.0.0.11–13` on `virbr0`).
+   Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow.
 
-4. Confirm the cluster came up (from the host):
+4. Bootstrap the host and cluster:
 
    ```sh
-   systemctl status microvm@kube-1 microvm@kube-2 microvm@kube-3
-   ssh root@10.0.0.11 'systemctl is-active k3s'
+   just bootstrap
    ```
 
-   Host settings that make WSL work: `networking.nat.externalInterface = "eth0"`, forced `firewall.service`, no `vhost-net`, only `/run/k3s-token` mounted into guests, guest static network matching `en*` only, and k3s ports open.
+   `just bootstrap` runs the guarded `just switch homelab-wsl` (prints a warning and requires typing `yes`), then waits for all nodes from `guests/inventory.nix` to be Ready, the Flux Kustomization to be Ready, and the `hello` deployment to roll out. It prints `just status` when done.
 
-5. Get kubeconfig from `kube-1` and point it at the host bridge IP:
+   The WSL host imports the microVM host module and starts `kube-1/2/3` (QEMU/KVM, static IPs `10.0.0.11–13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"`, forced `firewall.service`, no `vhost-net`, only `/run/k3s-token` mounted into guests, guest static network matching `en*` only, and k3s ports open.
+
+5. Inspect the cluster:
 
    ```sh
-   ssh root@10.0.0.11 'cat /etc/rancher/k3s/k3s.yaml' > /tmp/k3s.yaml
-   sed 's#https://127.0.0.1:6443#https://10.0.0.11:6443#' /tmp/k3s.yaml > ~/.kube/config
-   chmod 600 ~/.kube/config
-   kubectl get nodes
+   just kubeconfig
+   export KUBECONFIG="$HOME/.kube/homelab.yaml"
+   just status
    ```
 
-6. Bootstrap Flux once (manifests live in `oojhome/k8s`):
+   `just kubeconfig` fetches the kubeconfig from the bootstrap node in `guests/inventory.nix`, rewrites the server to that node's IP, and writes `~/.kube/homelab.yaml` with mode `0600`. It skips SSH host-key checking because guest host keys live on the disposable `/var` volume.
 
-   ```sh
-   git clone git@github.com:oojhome/k8s.git ~/k8s
-   cd ~/k8s
-   kubectl apply --server-side -f clusters/homelab/flux-system/gotk-components.yaml
-   kubectl apply -f clusters/homelab/flux-system/gotk-sync.yaml
-   flux get sources git
-   flux get kustomizations
-   kubectl -n hello get pods -o wide
-   ```
+## Automatic Flux bootstrap
+
+`kube-1` runs a NixOS oneshot service that waits for the local k3s API, applies the pinned Flux components with server-side apply, waits for the Flux CRDs to be Established, then applies the sync objects. The manifests come from the flake-locked `k8s` input, so bootstrap is pinned in Nix and needs no runtime GitHub fetch or manual `kubectl apply`.
+
+The service re-applies the pinned manifests on every boot, which heals partial installs. Flux only reconciles `clusters/homelab/apps`; the host bootstrap owns `flux-system`, so there is exactly one owner and no field-manager fighting.
 
 Flux watches the public `k8s` repo over HTTPS — no deploy key or GitHub App is needed.
 
+## Adding a microVM guest
+
+- Add the node's IP, MAC, size, and bootstrap flag to `guests/inventory.nix`.
+- Add an explicit `nixosConfigurations.<name>` block in `flake.nix` importing `guests/base.nix`, `guests/microvm.nix`, and the role module (for example `guests/k3s.nix`).
+- The host derives `microvm.vms`, `extraHosts`, bridge address, and network from the inventory.
+
 ## Host identity
 
-Every host has an SSH host key at `/etc/ssh/ssh_host_ed25519_key`. That key is also the SOPS/age decryption identity for host secrets. It is **not** stored in Nix, git, CI-built images, or the Nix store.
+Every host has an SSH host key (on `homelab-wsl` at `/etc/ssh/ssh_host_ed25519_key`). That key is also the SOPS/age decryption identity for host secrets; `modules/secrets.nix` derives the key path from `config.services.openssh.hostKeys`. It is **not** stored in Nix, git, CI-built images, or the Nix store.
 
-Before relying on host secrets, back up the host key pair and admin key out of band, and keep at least one private key outside the host. See [Secrets and backups](secrets-and-backups.md).
+Back up the admin key (`~/.ssh/id_ed25519`) offline: it can decrypt every secret and rekey host recipients. Back up host keys separately for SSH identity and `deploy-rs` trust. See [Secrets and backups](secrets-and-backups.md).
