@@ -21,6 +21,7 @@
 - `hello` is the verification app: `ghcr.io/oojhome/hello-public@sha256:...`, Deployment + Service in the `hello` namespace.
 - Use `kubectl -n hello port-forward svc/hello 8080:80` to test locally.
 - Private images are not supported directly by anonymous pulls; the long-term plan is a local Zot registry mirror (GHCR remains the source of truth). For secrets, Flux native SOPS decryption with a separate cluster age key will be added when needed.
+- See [Adding an application](adding-an-application.md) for the image → digest → manifests flow.
 
 ## Boundaries
 
