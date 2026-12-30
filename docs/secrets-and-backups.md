@@ -10,7 +10,9 @@ Secrets are managed with `sops-nix` in `oojhome/gitops`. Encrypted secrets live 
 
 `modules/secrets.nix` derives the ed25519 key path from `config.services.openssh.hostKeys` and passes it to `sops.age.sshKeyFile` (native SSH support in age). No key conversion and no `/var/lib/sops-nix` age key is created.
 
-On k3s guests, `sops-nix` decrypts `secrets/homelab.yaml` during activation using the guest's own SSH host key. `k3s_cluster_token` is consumed at `/run/secrets/k3s_cluster_token`; the host does not stage or share it. `ops` does not currently read any secrets.
+On k3s guests, `sops-nix` decrypts `secrets/homelab.yaml` during activation using the guest's own SSH host key. `k3s_cluster_token` is consumed at `/run/secrets/k3s_cluster_token`; the host does not stage or share it.
+
+`comin` reads the public `gitops` repo over HTTPS and needs no Git credentials. If the repo ever becomes private, store a read token as a `sops-nix` secret and reference its runtime path from `services.comin.remotes.*.auth.access_token_path`; never commit the token or place it directly in Nix.
 
 ## Editing secrets
 
@@ -48,7 +50,7 @@ A fresh VM or one whose `/var/lib/vms/<name>/` disk was deleted generates a new 
    ```
 
 4. Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow.
-5. Deploy the updated closure to the VM so it picks up the re-encrypted file:
+5. Deploy the updated closure to the VM so it picks up the re-encrypted file. This is a manual break-glass deploy because the new host key is not yet able to decrypt the old secret on its own:
 
    ```sh
    nix develop . --command just deploy kube-1
