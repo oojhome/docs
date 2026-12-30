@@ -38,13 +38,14 @@ The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `cocogi
 | `just switch <host>` | Manually switch the current machine (bootstrap/recovery only; prompts) |
 | `just update` | Update `flake.lock` inputs other than the pinned `k8s` bootstrap snapshot |
 | `just update-k8s` | Refresh the pinned `k8s` Flux bootstrap manifests in `flake.lock` |
+| `just deploy <target>` | Deploy a full VM with `deploy-rs` (currently `ops`) |
 | `just commits` | Check Conventional Commits on the branch |
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Changes go through PRs; `main` is protected.
 
 ## Current hosts
 
-- `homelab-wsl` — current NixOS-WSL host; runs the `kube-1`, `kube-2`, and `kube-3` microVMs with k3s.
+- `homelab-wsl` — current NixOS-WSL host; runs the `kube-1`, `kube-2`, and `kube-3` microVMs with k3s, plus the full `ops` QEMU VM at `10.0.0.21`.
 - `homelab` — future bare-metal NixOS host (no bare-metal machine exists yet).
 
 Never switch the WSL machine to `homelab`: that removes `/etc/wsl.conf`, systemd-in-WSL, and WSL networking. Use `just bootstrap` or `just switch homelab-wsl`.
@@ -55,5 +56,6 @@ Never switch the WSL machine to `homelab`: that removes `/etc/wsl.conf`, systemd
 - **k3s and Flux bootstrap:** declarative in `gitops`. `kube-1` applies the flake-pinned Flux manifests automatically on boot; no manual kubectl apply is needed. See [Bootstrapping](bootstrapping.md).
 - **Kubernetes apps:** OCI images are built in `containers` and pushed to GHCR; manifests live in `k8s`; Flux running in k3s reconciles `apps` on `main`. See [Kubernetes](kubernetes.md).
 - **Flux upgrades:** update `gotk-components.yaml` in `k8s`, then `just update-k8s` and switch the host.
+- **Full VM updates:** `ops` has its own writable disk and Nix store and is deployed with `just deploy ops` (`deploy-rs` with magic rollback). Host switches rebuild the base image but do not restart running full VMs; delete `/var/lib/vms/ops/` to reset it from the current base image on next start.
 
 There is no self-hosted GitHub Actions runner: all workflows use GitHub-hosted runners because the repositories are public. Host-side pull-based deployment is planned for bare metal.
