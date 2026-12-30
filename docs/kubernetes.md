@@ -2,9 +2,9 @@
 
 ## Cluster
 
-- 3 k3s server nodes (`kube-1/2/3`) with embedded etcd, running as microVMs on `homelab-wsl`.
-- Topology (IPs, MACs, gateway, CIDR, node size, bootstrap node) lives in `guests/inventory.nix`; currently `10.0.0.11–13` with `kube-1` initializing the cluster.
-- Guest configuration is split into generic `guests/microvm.nix` plumbing and role modules (`guests/k3s.nix`, `guests/k3s-bootstrap.nix`).
+- 3 k3s server nodes (`kube-1/2/3`) with embedded etcd, running as full QEMU VMs on `homelab-wsl`.
+- Topology (IPs, MACs, gateway, CIDR, CPU/memory/disk sizes) lives in `guests/inventory.nix`; currently `10.0.0.11–13` with `kube-1` initializing the cluster.
+- `ops` is a fourth full QEMU VM (`10.0.0.21`) used for deploy-rs testing/ops work.
 
 ## Flux
 
@@ -25,7 +25,7 @@
 
 ## Boundaries
 
-- `gitops`: hosts, VMs, k3s, networking, host secrets.
+- `gitops`: hosts, VMs, k3s, networking, secrets.
 - `containers`: image definitions/source, not image binaries.
 - `k8s`: Kubernetes manifests, Flux resources, Kubernetes secrets.
 - `docs`: user-facing documentation.
