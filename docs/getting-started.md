@@ -15,27 +15,36 @@ nix develop
 
 The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `cocogitto`, `gh`, `deploy-rs`, `sops`, `age`, and `ssh-to-age`. Entering it also installs the git hooks.
 
+## Repositories
+
+- [`gitops`](https://github.com/oojhome/gitops) — NixOS host/guest definitions, microVM host, k3s, deploy-rs, host secrets.
+- [`k8s`](https://github.com/oojhome/k8s) — Flux bootstrap manifests and Kubernetes app manifests.
+- [`containers`](https://github.com/oojhome/containers) — Nix OCI image definitions; CI pushes images to GHCR.
+- [`iac`](https://github.com/oojhome/iac) — OpenTofu for GitHub org settings and rulesets.
+- [`docs`](https://github.com/oojhome/docs) — this site.
+
 ## Common commands
 
 | Command | Purpose |
 | --- | --- |
-| `just check` | Evaluate homelab configurations and dev shell |
+| `just check` | Evaluate NixOS configurations and dev shell |
 | `just lint` | Run `statix` and `deadnix` |
 | `just test` | Run `check` + `lint` |
 | `just switch <host>` | Manually switch the current machine (bootstrap/recovery only; prompts) |
 | `just commits` | Check Conventional Commits on the branch |
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Changes to `oojhome` repositories go through PRs; `main` is protected.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Changes go through PRs; `main` is protected.
 
 ## Current hosts
 
-- `homelab-wsl` — NixOS-WSL phase on the current machine.
-- `homelab` — bare-metal NixOS host (coming later).
+- `homelab-wsl` — current NixOS-WSL host; runs the `kube-1`, `kube-2`, and `kube-3` microVMs with k3s.
+- `homelab` — future bare-metal NixOS host (no bare-metal machine exists yet).
 
-Never switch the WSL machine to `homelab`: that removes `/etc/wsl.conf`, systemd-in-WSL, and WSL networking. Use `just switch homelab-wsl` until bare metal.
+Never switch the WSL machine to `homelab`: that removes `/etc/wsl.conf`, systemd-in-WSL, and WSL networking. Use `just switch homelab-wsl`.
 
 ## Deployment model
 
-There is no self-hosted GitHub Actions runner: the repository is public, and running untrusted workflow code on the homelab host is unsafe. GitHub-hosted runners run checks only. During the WSL phase, apply changes manually with `just switch homelab-wsl`; the recipe warns and requires confirmation.
+- **NixOS/VM updates:** manual `just switch homelab-wsl` during the WSL phase (prompts for confirmation).
+- **Kubernetes apps:** OCI images are built in `containers` and pushed to GHCR; manifests live in `k8s`; Flux running in k3s reconciles `main`. See [Kubernetes](kubernetes.md).
 
-Bare-metal deployment will be host-side pull-based (resolve `main` to a commit SHA, build/switch, log) with `deploy-rs` for microVM guests.
+There is no self-hosted GitHub Actions runner: all workflows use GitHub-hosted runners because the repositories are public. Host-side pull-based deployment is planned for bare metal.
