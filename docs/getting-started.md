@@ -18,11 +18,11 @@ The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellc
 
 ## Repositories
 
-- [`gitops`](https://github.com/oojhome/gitops) — NixOS host/VM definitions, QEMU VM host, k3s, Flux bootstrap, comin, deploy-rs break-glass, secrets.
-- [`k8s`](https://github.com/oojhome/k8s) — Flux bootstrap manifests and Kubernetes app manifests.
-- [`containers`](https://github.com/oojhome/containers) — Nix OCI image definitions; CI pushes images to GHCR.
-- [`iac`](https://github.com/oojhome/iac) — OpenTofu for GitHub org settings and rulesets.
-- [`docs`](https://github.com/oojhome/docs) — this site.
+- [`gitops`](https://github.com/oojhome/gitops): NixOS host/VM definitions, QEMU VM host, k3s, Flux bootstrap, comin, deploy-rs break-glass, secrets.
+- [`k8s`](https://github.com/oojhome/k8s): Flux bootstrap manifests and Kubernetes app manifests.
+- [`containers`](https://github.com/oojhome/containers): Nix OCI image definitions; CI pushes images to GHCR.
+- [`iac`](https://github.com/oojhome/iac): OpenTofu for GitHub org settings and rulesets.
+- [`docs`](https://github.com/oojhome/docs): this site.
 
 ## Common commands
 
@@ -45,8 +45,8 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Cha
 
 ## Current hosts
 
-- `homelab-wsl` — current NixOS-WSL host; runs QEMU VMs `kube-1/2/3` for k3s.
-- `homelab` — future bare-metal NixOS host (no bare-metal machine exists yet).
+- `homelab-wsl`: current NixOS-WSL host; runs QEMU VMs `kube-1/2/3` for k3s.
+- `homelab`: future bare-metal NixOS host (no bare-metal machine exists yet).
 
 Never switch the WSL machine to `homelab`: that removes `/etc/wsl.conf`, systemd-in-WSL, and WSL networking. Use `just bootstrap` or `just switch homelab-wsl`.
 

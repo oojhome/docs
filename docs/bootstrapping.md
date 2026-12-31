@@ -23,7 +23,7 @@
    just switch homelab-wsl
    ```
 
-   `just switch` prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11–13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests match only `en*` for their static network config, and k3s ports are open.
+   `just switch` prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11-13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests match only `en*` for their static network config, and k3s ports are open.
 
    The host's manual switch installs `comin` and updates the VM base images. Host switches do not restart running VMs (`restartIfChanged = false`). Fresh VMs built from the updated base image include `comin`; existing VM disks need one manual `just deploy` to install it.
 
@@ -63,8 +63,8 @@
 
 The host and all kube VMs run `comin`. It polls `https://github.com/oojhome/gitops.git` every 60 seconds and activates the matching `nixosConfigurations.<hostname>`:
 
-- `main` → `switch` (installs the bootloader entry and activates)
-- `testing-<hostname>` → `test` (leaves the bootloader untouched, so a reboot returns to the previous generation)
+- `main` uses `switch` (installs the bootloader entry and activates)
+- `testing-<hostname>` uses `test` (leaves the bootloader untouched, so a reboot returns to the previous generation)
 
 For risky changes, push a branch such as `testing-kube-1` based on `main`. Once it works, merge it into `main` to roll out normally. A fresh change is picked up on the next poll.
 
@@ -78,7 +78,7 @@ The public repo needs no Git credentials. If the repo becomes private, provide a
 
 The service re-applies the pinned manifests on every boot, which heals partial installs. Flux only reconciles `clusters/homelab/apps`; the host bootstrap owns `flux-system`, so there is exactly one owner and no field-manager fighting. It also applies `flux-system/sops-age` from the SOPS-managed `flux_sops_age_key` so Flux can decrypt encrypted Kubernetes secrets.
 
-Flux watches the public `k8s` repo over HTTPS — no deploy key or GitHub App is needed.
+Flux watches the public `k8s` repo over HTTPS; no deploy key or GitHub App is needed.
 
 ## Adding a VM
 
