@@ -14,6 +14,19 @@ On k3s guests, `sops-nix` decrypts `secrets/homelab.yaml` during activation usin
 
 `comin` reads the public `gitops` repo over HTTPS and needs no Git credentials. If the repo ever becomes private, store a read token as a `sops-nix` secret and reference its runtime path from `services.comin.remotes.*.auth.access_token_path`; never commit the token or place it directly in Nix.
 
+## Kubernetes secrets with Flux
+
+`secrets/homelab.yaml` also contains `flux_sops_age_key`, the age private key used to decrypt SOPS-encrypted Kubernetes secrets. The matching public recipient is in `oojhome/k8s` `.sops.yaml`. `kube-1`'s bootstrap service writes the private key into the `flux-system/sops-age` Secret, which Flux uses via `decryption.provider: sops` on the root Kustomization.
+
+Encrypt Kubernetes secrets in the `k8s` repo with its dev shell:
+
+```sh
+cd ~/k8s
+nix develop --command sops --encrypt --in-place clusters/homelab/apps/<app>/secret.yaml
+```
+
+Back up the cluster age key along with the rest of `secrets/homelab.yaml`; the admin key can decrypt/rekey it. Never commit plaintext Kubernetes secrets.
+
 ## Editing secrets
 
 From the gitops dev shell, SOPS automatically uses `~/.ssh/id_ed25519`:
