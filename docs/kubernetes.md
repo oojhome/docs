@@ -9,6 +9,8 @@
 ## Flux
 
 - `oojhome/k8s` holds the pinned Flux v2.10.2 install (`gotk-components.yaml`), sync objects, and apps under `clusters/homelab/`.
+- `k8s` has its own Nix dev shell (`kustomize`, `kubeconform`, `flux`, `sops`, `yq`) and CI validation via `scripts/validate.sh`.
+- Flux decrypts SOPS/age Kubernetes secrets using the `flux-system/sops-age` Secret; the matching private key lives in `gitops`'s `secrets/homelab.yaml` (`flux_sops_age_key`) and is applied by `kube-1`'s bootstrap service.
 - `oojhome/gitops` pins `k8s` as a non-flake flake input. On every boot, `kube-1` waits for the k3s API, applies the pinned `gotk-components.yaml` with server-side apply, waits for the Flux CRDs, then applies `gotk-sync.yaml`. No manual `kubectl apply` is needed.
 - The host bootstrap owns `flux-system`; Flux's root Kustomization only reconciles `clusters/homelab/apps`. There is one owner, so upgrades do not fight over fields.
 - Flux watches `oojhome/k8s` `main` and reconciles apps every minute (and on source changes).
@@ -16,12 +18,13 @@
 
 ## Applications
 
-- OCI images are defined in `oojhome/containers` with Nix (`dockerTools`), built in GitHub Actions, and pushed to GHCR on `main`.
-- Kubernetes manifests live in `oojhome/k8s` and reference images by digest.
-- `hello` is the verification app: `ghcr.io/oojhome/hello-public@sha256:...`, Deployment + Service in the `hello` namespace.
+- OCI images are defined in `oojhome/containers` with Nix (`dockerTools`). Images in `images/*.nix` are auto-discovered, built in GitHub Actions, and pushed to GHCR on `main` as `ghcr.io/oojhome/<name>-public`.
+- Kubernetes manifests live in `oojhome/k8s` and reference images by digest. `renovate.json` watches digests once the Renovate GitHub App is installed.
+- `hello` is the verification app: `ghcr.io/oojhome/hello-public@sha256:...`, Deployment + PDB + Service in the `hello` namespace, with a SOPS-encrypted `hello-config` Secret.
 - Use `kubectl -n hello port-forward svc/hello 8080:80` to test locally.
-- Private images are not supported directly by anonymous pulls; the long-term plan is a local Zot registry mirror (GHCR remains the source of truth). For secrets, Flux native SOPS decryption with a separate cluster age key will be added when needed.
-- See [Adding an application](adding-an-application.md) for the image → digest → manifests flow.
+- Private images are not supported directly by anonymous pulls; use public packages for now or add an image pull secret / the planned Zot mirror later.
+- `local-path` is single-node only; shared storage and PVC backups are not set up yet. Ingress/DNS/TLS conventions and monitoring are still open follow-ups.
+- See [Adding an application](adding-an-application.md) for the image → digest → manifests flow and secret encryption.
 
 ## Boundaries
 
