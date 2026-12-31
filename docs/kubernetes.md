@@ -3,7 +3,7 @@
 ## Cluster
 
 - 3 k3s server nodes (`kube-1/2/3`) with embedded etcd, running as QEMU VMs on `homelab-wsl`.
-- Topology (IPs, MACs, gateway, CIDR, CPU/memory/disk sizes) lives in `guests/inventory.nix`; currently `10.0.0.11–13` with `kube-1` initializing the cluster.
+- Topology (IPs, MACs, gateway, CIDR, CPU/memory/disk sizes) lives in `guests/inventory.nix`; currently `10.0.0.11-13` with `kube-1` initializing the cluster.
 - Each kube VM runs `comin` for host-level NixOS updates (`testing-<hostname>` branches use `test`, `main` uses `switch`).
 
 ## Flux
@@ -24,7 +24,7 @@
 - Use `kubectl -n hello port-forward svc/hello 8080:80` to test locally.
 - Private images are not supported directly by anonymous pulls; use public packages for now or add an image pull secret / the planned Zot mirror later.
 - `local-path` is single-node only; shared storage and PVC backups are not set up yet. Ingress/DNS/TLS conventions and monitoring are still open follow-ups.
-- See [Adding an application](adding-an-application.md) for the image → digest → manifests flow and secret encryption.
+- See [Adding an application](adding-an-application.md) for the image, digest, and manifests flow and secret encryption.
 
 ## Boundaries
 

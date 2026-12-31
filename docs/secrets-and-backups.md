@@ -4,9 +4,9 @@
 
 Secrets are managed with `sops-nix` in `oojhome/gitops`. Encrypted secrets live in `secrets/homelab.yaml`, and `.sops.yaml` lists raw SSH public-key recipients:
 
-- **homelab host** — `/etc/ssh/ssh_host_ed25519_key.pub` (kept for future host secrets)
-- **admin** — `~/.ssh/id_ed25519.pub`
-- **kube-1/2/3 guest** — each VM's `/etc/ssh/ssh_host_ed25519_key.pub`
+- **homelab host**: `/etc/ssh/ssh_host_ed25519_key.pub` (kept for future host secrets)
+- **admin**: `~/.ssh/id_ed25519.pub`
+- **kube-1/2/3 guest**: each VM's `/etc/ssh/ssh_host_ed25519_key.pub`
 
 `modules/secrets.nix` derives the ed25519 key path from `config.services.openssh.hostKeys` and passes it to `sops.age.sshKeyFile` (native SSH support in age). No key conversion and no `/var/lib/sops-nix` age key is created.
 
