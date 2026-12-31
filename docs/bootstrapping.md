@@ -76,7 +76,7 @@ The public repo needs no Git credentials. If the repo becomes private, provide a
 
 `kube-1` runs a NixOS oneshot service that waits for the local k3s API, applies the pinned Flux components with server-side apply, waits for the Flux CRDs to be Established, then applies the sync objects. The manifests come from the flake-locked `k8s` input, so bootstrap is pinned in Nix and needs no runtime GitHub fetch or manual `kubectl apply`.
 
-The service re-applies the pinned manifests on every boot, which heals partial installs. Flux only reconciles `clusters/homelab/apps`; the host bootstrap owns `flux-system`, so there is exactly one owner and no field-manager fighting.
+The service re-applies the pinned manifests on every boot, which heals partial installs. Flux only reconciles `clusters/homelab/apps`; the host bootstrap owns `flux-system`, so there is exactly one owner and no field-manager fighting. It also applies `flux-system/sops-age` from the SOPS-managed `flux_sops_age_key` so Flux can decrypt encrypted Kubernetes secrets.
 
 Flux watches the public `k8s` repo over HTTPS — no deploy key or GitHub App is needed.
 

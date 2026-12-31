@@ -1,42 +1,55 @@
 # Adding an application
 
-Getting an app onto the cluster is two steps right now: build the image in `oojhome/containers`, then add the Kubernetes manifests in `oojhome/k8s`. You only need to touch `gitops` if the app needs something from the host itself, like a dedicated VM, extra storage or a host secret.
+Getting an app onto the cluster is two steps: build the image in `oojhome/containers`, then add the Kubernetes manifests in `oojhome/k8s`. You only need to touch `gitops` if the app needs something from the host itself, like extra storage or a host secret.
 
 ## Build and push the image
 
-Images are Nix expressions in `containers/images/`. Add a file for the app, expose it as a package in `containers/flake.nix`, and check it builds locally first:
+Images are auto-discovered from `containers/images/`. Add `images/<app>.nix` returning a `dockerTools` image named `ghcr.io/oojhome/<app>-public`, and it is exposed automatically as package `.<app>`. Check it builds locally first:
 
 ```sh
+cd ~/containers
+nix develop
 nix build .#<app>
 ```
 
-The CI workflow in `containers/.github/workflows/build.yml` is still written for `hello` only, so I'd just copy the `hello` job for a new image. On pushes to `main` it pushes a short-SHA tag to GHCR and prints the digest, something like:
+On pushes to `main`, CI builds every discovered image and pushes:
 
 ```text
-Pushed ghcr.io/oojhome/<image>@sha256:...
+ghcr.io/oojhome/<app>-public:sha-<short-sha>
 ```
 
-Grab the digest from the Actions log, you'll need it in a minute. The package has to be public too, otherwise the k3s nodes can't pull it without credentials. Private images aren't wired up yet; that needs a pull secret or the planned Zot mirror.
+The digest is printed in the job log and step summary, for example:
+
+```text
+ghcr.io/oojhome/<app>-public@sha256:...
+```
+
+The package must be public so fresh k3s nodes can pull it without credentials. Private images need an image pull secret or the planned registry mirror.
+
+### Updating images
+
+`oojhome/k8s` has `renovate.json` configured to watch digest-pinned `ghcr.io/oojhome/*` images. Install the Renovate GitHub App on the `k8s` repository to get automatic digest update PRs; without Renovate, copy the new digest from the containers build into the Deployment by hand and merge a PR.
 
 ## Add the manifests to k8s
 
-Create a directory under `clusters/homelab/apps/<app>/` for the app's manifests. For a small service that's usually a namespace, Deployment, Service and a `kustomization.yaml`:
+Create a directory under `clusters/homelab/apps/<app>/` with typically:
 
 ```text
 clusters/homelab/apps/<app>/
   deployment.yaml
   kustomization.yaml
   namespace.yaml
+  pdb.yaml
   service.yaml
 ```
 
-Pin the image to the digest from the build, not a mutable tag:
+Pin the image to the digest:
 
 ```yaml
-image: ghcr.io/oojhome/<image>@sha256:...
+image: ghcr.io/oojhome/<app>-public@sha256:...
 ```
 
-Then add the app to `clusters/homelab/apps/kustomization.yaml`:
+Use multiple replicas with topology spread for stateless apps, readiness/liveness probes, resource requests/limits, and a `PodDisruptionBudget` when running more than one replica. Add the app to `clusters/homelab/apps/kustomization.yaml`:
 
 ```yaml
 resources:
@@ -44,23 +57,38 @@ resources:
   - ./<app>
 ```
 
-Open a PR and merge it. Flux watches `main` and reconciles `apps` every minute (and on source changes), so it'll pick the app up on its own. There's no `kubectl apply` step.
+Validate locally before opening the PR:
 
-If you don't feel like waiting, force a reconcile:
+```sh
+cd ~/k8s
+nix develop
+scripts/validate.sh
+```
+
+CI runs the same validation. Merge to `main`; Flux reconciles within a minute. To force a reconcile:
 
 ```sh
 flux reconcile kustomization flux-system --with-source
 ```
 
-Then check it actually came up:
+Then check:
 
 ```sh
 just status
 kubectl -n <app> get pods -o wide
 ```
 
-## Updating an image
+## Secrets
 
-Change the image in `containers`, merge it, and copy the new digest from the workflow log into the Deployment in `k8s`. Merge that change and Flux will roll out the new pods.
+Kubernetes secrets are SOPS/age encrypted in this repo. Write a plaintext YAML file ending in `secret.yaml`, then encrypt it in place:
 
-There's no digest bot or Renovate config yet, and Flux won't notice a new tag on its own because the Deployments pin digests. So updating an existing app is still a two-PR loop for now.
+```sh
+nix develop --command sops --encrypt --in-place clusters/homelab/apps/<app>/secret.yaml
+```
+
+The matching age private key is stored as `flux_sops_age_key` in `gitops`'s `secrets/homelab.yaml`, and `kube-1`'s bootstrap service applies it as `flux-system/sops-age` for Flux to decrypt secrets. Plaintext secret files never belong in git. Do not commit or print the private key.
+
+## Storage and exposure
+
+- `local-path` is the default StorageClass and is single-node only. There is no shared/replicated storage or PVC backup solution yet; keep stateful workloads single-replica with backups until that is chosen.
+- Services default to `ClusterIP`; use `kubectl -n <app> port-forward svc/<app> 8080:80` for local access. Ingress hostnames, TLS certificates, and external DNS are not standardized yet.
