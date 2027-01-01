@@ -5,9 +5,7 @@ Documentation site for the `oojhome` homelab, built with [Zensical](https://zens
 ## Preview locally
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-pip install zensical
+nix develop
 zensical serve
 ```
 
@@ -16,7 +14,7 @@ Then open <http://localhost:8000>.
 ## Build
 
 ```sh
-zensical build --clean
+nix build
 ```
 
-The site is built from `docs/` into `site/`. Pushes to `main` deploy via `.github/workflows/docs.yml`.
+The built site is exposed as the `site` package in `result/`. The flake pins Nixpkgs and Zensical in `flake.lock`; the dev shell provides `zensical` and `nix fmt` formats the flake. Pushes to `main` deploy via `.github/workflows/docs.yml`.
