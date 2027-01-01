@@ -2,16 +2,22 @@
 
 ## NixOS hosts and VMs
 
-Normal updates flow through `gitops` `main` and comin:
+Normal updates flow through `gitops` `main` and comin; there is no deploy-rs or Colmena:
 
-- risky changes: push a `testing-<hostname>` branch first; comin applies it with `switch-to-configuration test`, so a reboot returns to the previous generation
-- normal rollout: merge to `main`; comin applies `switch` on the next poll
-- manual host recovery: `just switch homelab-wsl` runs the guarded host switch, and `just bootstrap` switches the host and waits for k3s, Flux, and `hello`
-- manual guest recovery: from the gitops dev shell run `nixos-rebuild switch --flake .#kube-1 --target-host root@10.0.0.11`, adjusting the attribute and IP for `kube-2` (`10.0.0.12`) or `kube-3` (`10.0.0.13`)
-- restart-required host changes (VM memory/CPU, QEMU args): host switches do not restart running VMs (`restartIfChanged = false`); restart each affected VM service deliberately, one VM at a time. VM memory uses `MemoryHigh` as a soft throttle, so guests reclaim memory under pressure instead of being hard-killed
-- kernel/bootloader updates: schedule a manual rolling reboot; drain/cordon, reboot, wait for Ready and etcd health, then uncordon one kube node at a time
+- `comin` on the host and all kube VMs polls the public `gitops` repo every 60 seconds and applies the matching `nixosConfigurations.<hostname>`.
+- Risky changes: push a `testing-<hostname>` branch first; comin applies it with `switch-to-configuration test`, so a reboot returns to the previous generation.
+- Normal rollout: merge to `main`; comin applies `switch` on the next poll.
+- Manual host recovery: `just switch homelab-wsl` runs the guarded host switch, and `just bootstrap` switches the host and waits for k3s, Flux, and `hello`. `homelab-wsl` is the only host.
+- Manual guest recovery: from the gitops dev shell:
 
-There is no deploy-rs or Colmena. `comin` pull is the normal deploy path, with the manual commands above for bootstrap and recovery.
+  ```sh
+  nixos-rebuild switch --flake .#kube-1 --target-host root@10.0.0.11
+  nixos-rebuild switch --flake .#kube-2 --target-host root@10.0.0.12
+  nixos-rebuild switch --flake .#kube-3 --target-host root@10.0.0.13
+  ```
+
+- Restart-required host changes (VM memory/CPU, QEMU args): host switches do not restart running VMs (`restartIfChanged = false`); restart each affected VM service deliberately, one VM at a time. VM base images are copied into each VM disk once.
+- Kernel/bootloader updates: schedule a manual rolling reboot; drain/cordon, reboot, wait for Ready and etcd health, then uncordon one kube node at a time.
 
 ## k3s / etcd
 
@@ -26,7 +32,7 @@ Comin updates all three kube VMs independently. A k3s package/config bump restar
 
 ## Rollback notes
 
-Comin has no automatic post-deploy rollback yet. For a bad `main` change, recover with a follow-up commit, console/boot-menu generation selection, `just switch homelab-wsl` for the host, or `nixos-rebuild switch --flake .#kube-N --target-host root@10.0.0.11` for a guest.
+Comin has no automatic post-deploy rollback yet. For a bad `main` change, recover with a follow-up commit, console/boot-menu generation selection, `just switch homelab-wsl` for the host, or the guest recovery command above.
 
 ## Flux and application updates
 

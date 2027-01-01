@@ -13,7 +13,7 @@ The `homelab-wsl` host has no `sops-nix` configuration and is not a SOPS recipie
 
 On k3s guests, `sops-nix` decrypts `secrets/homelab.yaml` during activation using the guest's own SSH host key. `k3s_cluster_token` is consumed at `/run/secrets/k3s_cluster_token`; the host does not stage or share it. `flux_sops_age_key` is decrypted on `kube-1` for the Flux bootstrap template.
 
-The public `gitops` repo is read by `comin` over HTTPS and needs no Git credentials. If the repo ever becomes private, provide a read token as a secret and reference its runtime path from `services.comin.remotes.*.auth.access_token_path`; never commit the token or place it directly in Nix.
+The public `gitops` repo is read by `comin` over HTTPS and needs no Git credentials. Never commit a token or place it directly in Nix.
 
 ## Editing gitops secrets
 
@@ -28,7 +28,7 @@ nix develop . --command sops secrets/homelab.yaml
 
 Declare each secret in a NixOS module with `sops.secrets.<name> = { ... };` and reference `config.sops.secrets.<name>.path`.
 
-`secrets/homelab.yaml` currently contains `k3s_cluster_token` for the three k3s nodes and `flux_sops_age_key` for Flux. The host no longer mounts `/run/k3s-token` or `/run/secrets` into guests.
+`secrets/homelab.yaml` contains `k3s_cluster_token` for the three k3s nodes and `flux_sops_age_key` for Flux. The host does not mount `/run/k3s-token` or `/run/secrets` into guests.
 
 ## Kubernetes secrets with Flux
 
@@ -71,7 +71,7 @@ A fresh VM or one whose disk was deleted generates a new host SSH key on first b
    ```
 
 4. Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow. `comin` on the guest picks up the change on its next poll.
-5. If the guest still needs a manual switch, use manual guest recovery from the gitops dev shell, adjusting the host and IP as needed:
+5. If the guest still needs a manual switch, use the guest recovery command in [Upgrading](upgrading.md), for example:
 
    ```sh
    nix develop . --command nixos-rebuild switch --flake .#kube-1 --target-host root@10.0.0.11

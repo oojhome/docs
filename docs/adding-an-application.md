@@ -10,6 +10,7 @@ Images are auto-discovered from `containers/images/`. Add `images/<app>.nix` ret
 cd ~/containers
 nix develop
 nix build .#<app>
+nix flake check
 ```
 
 On pushes to `main`, CI builds every discovered image and pushes both tags:
@@ -43,7 +44,7 @@ clusters/homelab/apps/<app>/
   service.yaml
 ```
 
-There are no `kustomization.yaml` files and no registration step. Flux reconciles `./clusters/homelab/apps` recursively and discovers all YAML files. Set explicit `metadata.namespace: <app>` on every namespaced resource.
+There are no `kustomization.yaml` files and no registration step. Flux reconciles `./clusters/homelab/apps` recursively and discovers all YAML files. See [Kubernetes and Flux](kubernetes.md) for the Flux path and ownership. Set explicit `metadata.namespace: <app>` on every namespaced resource.
 
 Pin the image to `:latest` with its digest:
 
@@ -63,33 +64,14 @@ nix run .#validate
 `nix flake check` runs the same validation. Merge to `main`; Flux reconciles within a minute. To force a reconcile:
 
 ```sh
-flux reconcile kustomization flux-system --with-source
+nix develop --command flux reconcile kustomization flux-system --with-source
 ```
 
-Then check:
-
-```sh
-just status
-kubectl -n <app> get pods -o wide
-```
+Then check with `kubectl -n <app> get pods -o wide` or `just status` from the gitops dev shell.
 
 ## Secrets
 
-Kubernetes secrets are SOPS/age encrypted in the `k8s` repo. Create a plaintext YAML file ending in `secret.yaml`, then encrypt it in place:
-
-```sh
-cd ~/k8s
-nix develop --command sops --encrypt --in-place clusters/homelab/apps/<app>/secret.yaml
-```
-
-To update an existing encrypted secret, edit it with `sops`, commit and merge, then restart the Deployment because `envFrom` Secret changes do not roll pods automatically:
-
-```sh
-nix develop --command sops clusters/homelab/apps/<app>/secret.yaml
-nix develop --command kubectl --kubeconfig ~/.kube/homelab.yaml -n <app> rollout restart deployment/<app>
-```
-
-The matching age private key is stored as `flux_sops_age_key` in `gitops`'s `secrets/homelab.yaml`, and `kube-1`'s bootstrap service applies it as `flux-system/sops-age` through a sops-nix template for Flux to decrypt secrets. Plaintext secret files never belong in git. Do not commit or print the private key. See [Secrets and backups](secrets-and-backups.md) for recipients, key handling, and recovery.
+Kubernetes secrets are SOPS/age encrypted in the `k8s` repo and decrypted by Flux. Secret file naming, encryption, updates with a rollout restart, and key handling are documented in [Secrets and backups](secrets-and-backups.md).
 
 ## Storage and exposure
 
