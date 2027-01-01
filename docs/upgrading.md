@@ -16,7 +16,7 @@ Normal updates flow through `gitops` `main` and comin; there is no deploy-rs or 
   nixos-rebuild switch --flake .#kube-3 --target-host root@10.0.0.13
   ```
 
-  The VMs run `-nographic`, so there is no interactive VM console or boot menu. If guest networking or boot is broken, remote `nixos-rebuild` and guest-side generation selection are unavailable; use host-level recovery on `homelab-wsl`, including stopping the `vm-kube-N` service and resetting `/var/lib/vms/<name>/` if needed. Resetting a guest disk is destructive, removes its etcd membership/state, and generates a new SSH host key that must be enrolled before it can rejoin. See the `gitops` README for the full host-level reset procedure.
+  The VMs run `-nographic`, so there is no interactive VM console or boot menu. If guest networking or boot is broken, remote `nixos-rebuild` and guest-side generation selection are unavailable; use host-level recovery on `homelab-wsl`, including stopping the `vm-kube-N` service and resetting `/var/lib/vms/<name>/` if needed. Resetting a joiner (`kube-2` or `kube-3`) is the normal reset path: it is destructive, removes its disk state, and generates a new SSH host key that must be enrolled before it can rejoin. Deleting a VM disk does not remove that node's etcd member from the remaining cluster; clean up the old etcd membership separately before rejoining. Do not reset `kube-1` standalone: `kube-1` has `clusterInit = true` and no `serverAddr`, so wiping its disk starts a fresh embedded-etcd cluster and breaks `kube-2` and `kube-3`. Recover `kube-1` by restoring an etcd snapshot with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>` or by rebuilding all three nodes together; deleting a disk never removes a member from remaining etcd membership, so membership cleanup or restore must be handled explicitly. See the `gitops` README for the full procedure.
 
 - Restart-required host changes (VM memory/CPU, QEMU args): host switches do not restart running VMs (`restartIfChanged = false`). Each VM runs as a `vm-kube-N` systemd unit on the host; restart the affected unit deliberately, one VM at a time, for example `sudo systemctl restart vm-kube-1`. VM base images are copied into each VM disk once.
 
@@ -62,7 +62,7 @@ The SSH connection closing with a non-zero status during reboot is expected. The
 
 ## k3s / etcd
 
-Comin updates all three kube VMs independently. A k3s package or config bump restarts `k3s` on every node, so do not let all three apply simultaneously. There is no automated etcd snapshot or documented restore procedure; if you need a rollback point, take a manual k3s etcd snapshot before starting a k3s upgrade.
+Comin updates all three kube VMs independently. A k3s package or config bump restarts `k3s` on every node, so do not let all three apply simultaneously. k3s periodic embedded-etcd snapshots are enabled by default and stored locally on each server, but there is no configured off-host or retained backup and no full etcd backup/restore runbook yet. The `gitops` README notes manual restore with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>`, but snapshot availability is not guaranteed; take a manual k3s etcd snapshot and copy it off-host before starting a k3s upgrade if you need a rollback point.
 
 1. Test the bump on `kube-1` with a `testing-kube-1` branch. comin applies it with `switch-to-configuration test`, so this checks k3s health only; test mode does not stage the bootloader and does not verify reboot-safety.
 2. Suspend comin on the other nodes before merging:
@@ -79,7 +79,7 @@ Comin updates all three kube VMs independently. A k3s package or config bump res
 
 ## Rollback notes
 
-Comin has no automatic post-deploy rollback yet. With healthy guest networking, recover with a follow-up commit, `just switch` for the host, or the guest `nixos-rebuild` recovery command above. For a guest that cannot boot or reach the network, there is no interactive console or boot menu; recover from the host by stopping its `vm-kube-N` service and resetting `/var/lib/vms/<name>/` if needed, then re-enroll its new SSH host key before rejoining.
+Comin has no automatic post-deploy rollback yet. With healthy guest networking, recover with a follow-up commit, `just switch` for the host, or the guest `nixos-rebuild` recovery command above. For a guest that cannot boot or reach the network, there is no interactive console or boot menu; recover from the host by stopping its `vm-kube-N` service and resetting `/var/lib/vms/<name>/` if needed, then re-enroll its new SSH host key before rejoining. Deleting a VM disk does not remove its etcd member from the remaining cluster, so remove the old membership separately. Resetting a disk is only the normal path for joiners `kube-2` and `kube-3`; do not reset `kube-1` standalone because `clusterInit = true` starts a fresh etcd cluster and breaks the joiners. Recover `kube-1` by restoring an etcd snapshot through `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>` or by rebuilding all three nodes together; disk deletion alone does not clean up etcd membership.
 
 ## Flux and application updates
 

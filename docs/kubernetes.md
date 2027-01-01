@@ -3,7 +3,7 @@
 ## Cluster
 
 - 3 k3s server nodes (`kube-1/2/3`) with embedded etcd, running as QEMU VMs on `homelab-wsl`.
-- Topology (IPs, MACs, gateway, CIDR, CPU/memory/disk sizes) is explicit in `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix`, with shared guest configuration in `guests/kube.nix` and `modules/vm.nix`; currently `10.0.0.11-13` with `kube-1` initializing the cluster. There is no `inventory.nix`.
+- Topology is explicit in `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix`, with shared guest configuration in `guests/kube.nix` and `modules/vm.nix`; currently `10.0.0.11-13` with `kube-1` initializing the cluster. Shared gateway, prefix length, and DNS come from top-level `network.nix`, imported by both `modules/vm.nix` and `modules/vm-host.nix`; per-guest network options are only IP and MAC, alongside vCPU, memory, disk, CPU quota, and `memoryHigh`. There is no `inventory.nix`.
 - Each kube VM runs `comin` for NixOS updates. See [Upgrading](upgrading.md).
 - VM memory is governed by `MemoryHigh`, a soft throttle: guests reclaim or throttle under pressure instead of being hard-killed.
 - `just kubeconfig` resolves the bootstrap guest (the `homelab.guests` entry with `services.k3s.clusterInit = true`, currently `kube-1`) and its `homelab.vm.ip` from the flake configuration, then writes `~/.kube/homelab.yaml`. Changing the bootstrap guest or its IP still requires updating the other guests' explicit `serverAddr` values. Export `KUBECONFIG="$HOME/.kube/homelab.yaml"` or pass `--kubeconfig ~/.kube/homelab.yaml` to `kubectl` and Flux commands. `just status` shows nodes and Flux status. `just bootstrap` derives the expected Ready node count from `homelab.guests` (currently 3); see [Bootstrapping](bootstrapping.md) before changing the guest count.
@@ -30,7 +30,9 @@ nix develop --command flux install --export \
   > clusters/homelab/flux-system/gotk-components.yaml
 ```
 
-Replace `v2.10.2` with the target version. Commit and merge the `k8s` PR, then bump the `k8s` input in `gitops` (`just update-k8s` or `nix flake update k8s`) and merge that PR. `comin` on `kube-1` applies the updated pinned manifests automatically; no host switch is needed.
+Replace `v2.10.2` with the target version and verify the `# Flux Version:` and `# Components:` header comments in the generated file. Commit and merge the `k8s` PR, then bump the `k8s` input in `gitops` (`just update-k8s` or `nix flake update k8s`) and merge that PR. `comin` on `kube-1` applies the updated pinned manifests automatically; no host switch is needed.
+
+Trimming controllers from `gotk-components.yaml` does not prune resources that were previously installed. After removing controllers, delete their old Deployments, ServiceAccounts, Services, and CRDs manually (or add explicit pruning in `gitops`). See [Trimming Flux controllers](https://github.com/oojhome/k8s#trimming-flux-controllers) in the `k8s` README for the cleanup list and stale RBAC notes.
 
 ## Applications
 

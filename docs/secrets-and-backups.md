@@ -1,6 +1,6 @@
 # Secrets and backups
 
-This page covers SOPS/age key handling and secret operations. Automated etcd snapshots, documented etcd restore, PVC or other Kubernetes state backups, and `k3s_cluster_token` rotation are not implemented or documented yet. `flux_sops_age_key` rotation is summarized below and documented in the `gitops` README.
+This page covers SOPS/age key handling and secret operations. There is no configured off-host or retained etcd backup and no full etcd restore runbook yet (k3s keeps periodic local embedded-etcd snapshots on each server by default). PVC or other Kubernetes state backups and `k3s_cluster_token` rotation are also not implemented yet. The `gitops` README notes manual etcd restore with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>`; snapshot availability is not guaranteed without an off-host copy. `flux_sops_age_key` rotation is summarized below and documented in the `gitops` README.
 
 ## How secrets are managed
 
@@ -82,24 +82,69 @@ Back up the cluster age key along with the rest of `secrets/homelab.yaml`; the a
 
 ### Rotating flux_sops_age_key
 
-The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) documents the full rotation flow in its Flux bootstrap section. Summary:
+The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) documents the rotation flow in its Flux bootstrap section. `age` is available in the `gitops` dev shell (or use `nix shell nixpkgs#age -c ...`). Run the steps in the same shell so the temporary variables stay set, keep all private keys outside the repositories, and do not print them.
 
-1. Generate a new age identity and keep its private key out of git until the gitops step.
-2. Add the new public key to the `k8s` `.sops.yaml` alongside the current recipient, then rekey each encrypted `k8s` secret so both recipients can decrypt it. With the current key extracted as `age_key`, run `sops updatekeys --yes` on each encrypted secret:
+1. Generate a new classic X25519 age identity in a mode `0600` temporary file outside the repos and capture its public recipient. Use `-pq=false` to match SOPS and the existing `age1...` recipient format in `k8s`:
+
+   ```sh
+   cd ~/gitops
+   umask 077
+   new_key="$(mktemp)"
+   chmod 600 "$new_key"
+   nix develop . --command age-keygen -pq=false -o "$new_key"
+   new_public="$(nix develop . --command age-keygen -y "$new_key")"
+   ```
+
+2. Add `$new_public` to the `k8s` `.sops.yaml` alongside the old recipient. Extract the current (to-be-removed) `flux_sops_age_key` to `$old_key`, then rekey each encrypted `k8s` secret with `SOPS_AGE_KEY_FILE="$old_key"` so both old and new recipients can decrypt it:
+
+   ```sh
+   cd ~/gitops
+   old_key="$(mktemp)"
+   chmod 600 "$old_key"
+   nix develop . --command sops -d --extract '["flux_sops_age_key"]' secrets/homelab.yaml > "$old_key"
+   cd ~/k8s
+   SOPS_AGE_KEY_FILE="$old_key" nix develop --command sops updatekeys --yes clusters/homelab/apps/<app>/secret.yaml
+   ```
+
+   Run the `updatekeys` command for every encrypted secret, then commit and merge the `k8s` PR. `SOPS_AGE_KEY` with the key value works as an alternative to `SOPS_AGE_KEY_FILE`; use the old key for this pass.
+
+3. Update `flux_sops_age_key` in `gitops/secrets/homelab.yaml` to the new private key from `$new_key`. Copy only the single `AGE-SECRET-KEY-...` line, with no comments or extra newlines, so it stays a single-line value for the rendered Secret YAML:
+
+   ```sh
+   cd ~/gitops
+   nix develop . --command just edit-secrets
+   ```
+
+   Replace `flux_sops_age_key` with that single line, then commit and merge the `gitops` PR. `comin` applies it on `kube-1`; the sops template restarts `k3s` so the rendered `flux-system/sops-age` Secret is re-read. No host switch or manual VM restart is needed.
+
+4. Verify Flux can decrypt with the new key before removing the old recipient. Check the Flux Kustomization is Ready and workloads can consume their secrets:
+
+   ```sh
+   export KUBECONFIG="$HOME/.kube/homelab.yaml"
+   nix develop --command kubectl -n flux-system wait kustomization/flux-system --for=condition=Ready --timeout=120s
+   ```
+
+   If a manual re-read is needed during recovery, run `ssh root@kube-1 systemctl restart k3s`.
+
+5. Only after verification succeeds, remove the old recipient from the `k8s` `.sops.yaml` and run `sops updatekeys --yes` again using the new key, which is now the only cluster recipient. Commit and merge the `k8s` PR:
 
    ```sh
    cd ~/k8s
-   SOPS_AGE_KEY_FILE="$age_key" nix develop --command sops updatekeys --yes clusters/homelab/apps/<app>/secret.yaml
+   SOPS_AGE_KEY_FILE="$new_key" nix develop --command sops updatekeys --yes clusters/homelab/apps/<app>/secret.yaml
    ```
 
-3. Update `flux_sops_age_key` in `gitops/secrets/homelab.yaml` to the new single-line private key and merge the PR. `comin` applies it on `kube-1`; the sops template restarts `k3s` so the rendered `flux-system/sops-age` Secret is re-read. No host switch or manual VM restart is needed.
-4. Verify Flux can decrypt with the new key, for example by checking the Flux Kustomization is Ready and workloads can consume their secrets. Only then remove the old recipient from `k8s` `.sops.yaml` and run `sops updatekeys --yes` again on the encrypted secrets. A manual re-read fallback is `ssh root@kube-1 systemctl restart k3s`.
+   Then remove the temporary key files and variables:
+
+   ```sh
+   rm -f "$old_key" "$new_key"
+   unset old_key new_key new_public
+   ```
 
 ## Security caveats
 
 - All listed guest recipients share the same encrypted `secrets/homelab.yaml`. Every kube guest can decrypt both `k3s_cluster_token` and `flux_sops_age_key`; compromise of any guest host key exposes both. This is broad trust rather than least privilege. Split secrets or use separate recipient sets if guest trust levels diverge.
 - K3s secrets-at-rest encryption is not configured. Kubernetes Secrets are stored in etcd without an encryption provider config; enable k3s secrets encryption and manage the encryption key separately if stronger at-rest protection is needed.
-- Automated etcd snapshots, documented etcd restore, and PVC or other Kubernetes state backups are not implemented. Take a manual k3s etcd snapshot before a k3s upgrade if you need a rollback point, and treat PVC data as unbacked-up.
+- k3s periodic embedded-etcd snapshots are enabled by default and stored locally on each server, but there is no configured off-host or retained etcd backup, no full etcd backup/restore runbook, and no PVC or other Kubernetes state backup. The `gitops` README notes manual restore with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>`, but snapshot availability is not guaranteed. Take a manual k3s etcd snapshot and copy it off-host before a k3s upgrade if you need a rollback point, and treat PVC data as unbacked-up.
 
 ## Key recovery and rotation
 
@@ -111,11 +156,13 @@ Never commit private keys to git or bake them into disk images.
 
 ### Rotating to a new guest identity
 
-A fresh VM or one whose disk was deleted generates a new host SSH key on first boot. The host copies the VM base image into a new disk once; existing disks are reused. After resetting a VM disk, remove any stale known_hosts entry for the guest and its IP, for example:
+Resetting a disk/state is only a normal recovery path for joiners `kube-2` and `kube-3`. Do not reset `kube-1` standalone: it has `clusterInit = true` and no `serverAddr`, so wiping its disk starts a fresh embedded-etcd cluster and breaks `kube-2` and `kube-3`. Recover `kube-1` by restoring an etcd snapshot with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>` or by rebuilding all three nodes together. Deleting a VM disk does not remove that node's etcd member from the remaining cluster; membership cleanup or snapshot restore must be handled separately. See [Upgrading](upgrading.md) and the `gitops` README.
+
+A fresh VM or one whose disk was deleted generates a new host SSH key on first boot. The host copies the VM base image into a new disk once; existing disks are reused. After resetting a joiner's disk, remove any stale known_hosts entry for the guest and its IP, for example:
 
 ```sh
-ssh-keygen -R kube-1
-ssh-keygen -R 10.0.0.11
+ssh-keygen -R kube-2
+ssh-keygen -R 10.0.0.12
 ```
 
 To let a k3s VM decrypt secrets again:
@@ -145,7 +192,7 @@ To let a k3s VM decrypt secrets again:
 5. If the guest still needs a manual switch, run this on a NixOS host from the `gitops` checkout (not inside `nix develop`):
 
    ```sh
-   nixos-rebuild switch --flake .#kube-1 --target-host root@10.0.0.11
+   nixos-rebuild switch --flake .#kube-2 --target-host root@10.0.0.12
    ```
 
 Repeat for each k3s node whose key changed, and run `just kubeconfig` again if the cluster kubeconfig needs refreshing. There is no host recipient to rotate because the host has no SOPS secrets.
