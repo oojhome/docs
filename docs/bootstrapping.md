@@ -20,10 +20,10 @@
 3. Start the host and its VMs:
 
    ```sh
-   just switch homelab-wsl
+   just switch
    ```
 
-   `just switch homelab-wsl` prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11-13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests are explicit `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix` files using shared `modules/vm.nix`; there is no `inventory.nix`.
+   `just switch` switches `homelab-wsl`: it prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11-13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests are explicit `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix` files using shared `modules/vm.nix`; there is no `inventory.nix`.
 
    The host's manual switch installs `comin` and builds the VM base image. The host copies the base image into each new VM disk once; later switches do not overwrite existing disks. Fresh VMs include `comin`. Host switches do not restart running VMs; see [Upgrading](upgrading.md) for VM restarts.
 
@@ -54,13 +54,14 @@
 
    `just kubeconfig` fetches the kubeconfig from `kube-1`, rewrites the server to its IP, and writes `~/.kube/homelab.yaml` with mode `0600`. It skips SSH host-key checking because guest host keys live on their VM disks.
 
-   On an existing cluster whose VM host keys are already enrolled, `just bootstrap` runs the guarded switch and waits for the k3s nodes, Flux, and `hello` in one command.
+   On an existing cluster whose VM host keys are already enrolled, `just bootstrap` runs the guarded switch and waits for the k3s nodes and Flux in one command.
 
-`kube-1` bootstraps Flux automatically from the flake-pinned `k8s` input, including the SOPS-managed `flux-system/sops-age` Secret. See [Kubernetes and Flux](kubernetes.md) for the Flux layout and upgrade flow.
+`kube-1` deploys Flux declaratively through k3s manifests generated from the flake-pinned `k8s` input and a sops-nix template for `flux-system/sops-age`; no script or systemd bootstrap service is used. See [Kubernetes and Flux](kubernetes.md) for the Flux layout and upgrade flow.
 
 ## Adding a VM
 
-- Add an explicit guest file under `guests/` mirroring `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix`, and register a `nixosConfigurations.<name>` entry in `flake.nix` importing the shared guest modules including `modules/vm.nix`.
-- Add the matching host-side VM service configuration explicitly on `homelab-wsl`; there is no inventory file.
-- The new VM disk is copied once from the current base image. Import the shared modules and enable `comin`; make sure `networking.hostName` matches the flake attr (or set `services.comin.hostname` explicitly).
+- Add the new guest name to `homelab.guests` in `hosts/homelab-wsl/default.nix`.
+- Create `guests/kube-N.nix` importing `./kube.nix`, setting `networking.hostName` and the `homelab.vm` options (`ip`, `mac`, `vcpu`, `mem`, `diskSize`, `cpuQuota`, `memoryHigh`), plus the k3s role settings (`clusterInit` only on `kube-1`, `serverAddr` on the others). Register the matching `nixosConfigurations.<name>` entry in `flake.nix` using `./guests/kube-N.nix`.
+- Do not add a per-VM host service block. `modules/vm-host.nix` derives the `vm-<name>` systemd unit, tap interface, bridge/NAT config, and `/etc/hosts` entry from `homelab.guests`.
+- The new VM disk is copied once from the current base image. `guests/kube.nix` enables `comin` and `sops-nix` through the shared modules; make sure `networking.hostName` matches the flake attribute (or set `services.comin.hostname` explicitly).
 - Read the new guest's `/etc/ssh/ssh_host_ed25519_key.pub` and enroll it in `.sops.yaml` as described in [Secrets and backups](secrets-and-backups.md).

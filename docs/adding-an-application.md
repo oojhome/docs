@@ -4,16 +4,27 @@ Getting an app onto the cluster is two steps: build the image in `oojhome/contai
 
 ## Build and push the image
 
-Images are auto-discovered from `containers/images/`. Add `images/<app>.nix` returning a `dockerTools` image named `ghcr.io/oojhome/<app>-public`, and it is exposed automatically as package `.<app>`. There is no default package; build and check the image explicitly:
+Images are auto-discovered from `containers/images/`. Add `images/<app>.nix` as a function taking `{ pkgs, imageName, imageRepository }` and returning a `dockerTools` image named `imageRepository`:
+
+```nix
+{ pkgs, imageName, imageRepository }:
+pkgs.dockerTools.buildImage {
+  name = imageRepository;
+  # ...
+}
+```
+
+The flake derives `imageRepository` as `ghcr.io/oojhome/<app>-public` from the filename and passes `imageName` as `<app>`. Use `imageRepository` for the image name; the flake checks that the built image name matches it and exposes the image as package `.<app>`. There is no default package; build and check it explicitly:
 
 ```sh
 cd ~/containers
 nix develop
 nix build .#<app>
 nix flake check
+nix run .#validate
 ```
 
-On pushes to `main`, CI builds every discovered image and pushes both tags:
+CI validates the flake before building every discovered image. On pushes to `main`, it pushes both tags:
 
 ```text
 ghcr.io/oojhome/<app>-public:latest
@@ -26,7 +37,7 @@ The digest is printed in the job log and step summary, for example:
 ghcr.io/oojhome/<app>-public@sha256:...
 ```
 
-Set the GHCR package visibility to public manually after the first push so fresh k3s nodes can pull it without credentials. Private images need an image pull secret or the planned registry mirror.
+Set the GHCR package visibility to public manually after the first push so fresh k3s nodes can pull it without credentials. Private images need an image pull secret; no registry mirror is configured.
 
 ### Updating images
 
@@ -61,13 +72,14 @@ cd ~/k8s
 nix run .#validate
 ```
 
-`nix flake check` runs the same validation. Merge to `main`; Flux reconciles within a minute. To force a reconcile:
+`nix flake check` runs the same validation. Merge to `main`; Flux reconciles within a minute. To force a reconcile, export the cluster kubeconfig first:
 
 ```sh
+export KUBECONFIG="$HOME/.kube/homelab.yaml"
 nix develop --command flux reconcile kustomization flux-system --with-source
 ```
 
-Then check with `kubectl -n <app> get pods -o wide` or `just status` from the gitops dev shell.
+Then check with `kubectl -n <app> get pods -o wide` or `just status` from the `gitops` dev shell. Use `--kubeconfig ~/.kube/homelab.yaml` if `KUBECONFIG` is not exported.
 
 ## Secrets
 
@@ -76,4 +88,4 @@ Kubernetes secrets are SOPS/age encrypted in the `k8s` repo and decrypted by Flu
 ## Storage and exposure
 
 - `local-path` is the default StorageClass and is single-node only. There is no shared/replicated storage or PVC backup solution yet; keep stateful workloads single-replica with backups until that is chosen.
-- Services default to `ClusterIP`; use `kubectl -n <app> port-forward svc/<app> 8080:80` for local access. Ingress hostnames, TLS certificates, and external DNS are not standardized yet.
+- Services default to `ClusterIP`; with `KUBECONFIG="$HOME/.kube/homelab.yaml"` exported, use `kubectl -n <app> port-forward svc/<app> 8080:80` for local access. Ingress hostnames, TLS certificates, and external DNS are not standardized yet.
