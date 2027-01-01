@@ -1,6 +1,6 @@
 # Secrets and backups
 
-This page covers SOPS/age key handling and secret operations. There is no configured off-host or retained etcd backup and no full etcd restore runbook yet (k3s keeps periodic local embedded-etcd snapshots on each server by default). PVC or other Kubernetes state backups and `k3s_cluster_token` rotation are also not implemented yet. The `gitops` README notes manual etcd restore with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>`; snapshot availability is not guaranteed without an off-host copy. `flux_sops_age_key` rotation is summarized below and documented in the `gitops` README.
+This page covers SOPS/age key handling and secret operations. k3s periodic local embedded-etcd snapshots are enabled by default under `/var/lib/rancher/k3s/server/db/snapshots` on each server, but they are not an off-host backup and are lost with the VM disk; no off-host or retained etcd backup is configured. There is no tested in-repo snapshot restore runbook; restoring requires the complete official k3s procedure at <https://docs.k3s.io/datastore/backup-restore> and <https://docs.k3s.io/datastore/ha-embedded>. PVC or other Kubernetes state backups and `k3s_cluster_token` rotation are also not implemented yet. `flux_sops_age_key` rotation is summarized below and documented in the [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap).
 
 ## How secrets are managed
 
@@ -95,7 +95,21 @@ The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) document
    new_public="$(nix develop . --command age-keygen -y "$new_key")"
    ```
 
-2. Add `$new_public` to the `k8s` `.sops.yaml` alongside the old recipient. Extract the current (to-be-removed) `flux_sops_age_key` to `$old_key`, then rekey each encrypted `k8s` secret with `SOPS_AGE_KEY_FILE="$old_key"` so both old and new recipients can decrypt it:
+2. Add `$new_public` to the `k8s` `.sops.yaml` alongside the old recipient. Keep both recipients through verification, for example:
+
+   ```yaml
+   keys:
+     - &flux-old age1...
+     - &flux-new age1...
+   creation_rules:
+     - path_regex: clusters/.*secret\.yaml$
+       encrypted_regex: ^(data|stringData)$
+       age:
+         - *flux-old
+         - *flux-new
+   ```
+
+   Extract the current (to-be-removed) `flux_sops_age_key` to `$old_key`, then rekey each encrypted `k8s` secret with `SOPS_AGE_KEY_FILE="$old_key"` so both old and new recipients can decrypt it:
 
    ```sh
    cd ~/gitops
@@ -115,19 +129,33 @@ The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) document
    nix develop . --command just edit-secrets
    ```
 
-   Replace `flux_sops_age_key` with that single line, then commit and merge the `gitops` PR. `comin` applies it on `kube-1`; the sops template restarts `k3s` so the rendered `flux-system/sops-age` Secret is re-read. No host switch or manual VM restart is needed.
+   Replace `flux_sops_age_key` with that single line, then commit and merge the `gitops` PR. Wait for comin on `kube-1` to apply the new closure (it polls every 60 seconds); the sops template sets `restartUnits = [ "k3s.service" ]`, so k3s restarts and re-reads the rendered `flux-system/sops-age` Secret. No host switch or manual VM restart is normally needed; if a manual re-read is required, run `ssh root@kube-1 systemctl restart k3s`.
 
-4. Verify Flux can decrypt with the new key before removing the old recipient. Check the Flux Kustomization is Ready and workloads can consume their secrets:
+4. Verify the `flux-system/sops-age` Secret contains the new private key before removing the old recipient. This loop decodes `age.agekey` into a `0600` temporary file without printing it, derives its public key with `age-keygen -y`, and waits until it matches `$new_public`:
 
    ```sh
+   cd ~/gitops
    export KUBECONFIG="$HOME/.kube/homelab.yaml"
-   nix develop --command flux reconcile kustomization flux-system --with-source
-   nix develop --command kubectl -n flux-system wait kustomization/flux-system --for=condition=Ready --timeout=120s
+   until (
+     secret_key="$(mktemp)"
+     trap 'rm -f "$secret_key"' EXIT
+     chmod 600 "$secret_key"
+     nix develop . --command kubectl -n flux-system get secret sops-age \
+       -o jsonpath='{.data.age\.agekey}' | base64 -d > "$secret_key"
+     printf '\n' >> "$secret_key"
+     derived="$(nix develop . --command age-keygen -y "$secret_key")"
+     [ "$derived" = "$new_public" ]
+   ); do sleep 5; done
    ```
 
-   If a manual re-read is needed during recovery, run `ssh root@kube-1 systemctl restart k3s`.
+   A trailing newline is handled by appending one before deriving. Once the loop exits, reconcile and check Flux is Ready and workloads can consume their secrets, for example confirm a Deployment using a SOPS-encrypted Secret starts or rolls out:
 
-5. Only after verification succeeds, remove the old recipient from the `k8s` `.sops.yaml` and run `sops updatekeys --yes` again using the new key, which is now the only cluster recipient. Commit and merge the `k8s` PR:
+   ```sh
+   nix develop . --command flux reconcile kustomization flux-system --with-source
+   nix develop . --command kubectl -n flux-system wait kustomization/flux-system --for=condition=Ready --timeout=120s
+   ```
+
+5. Only after verification succeeds, remove the old recipient from the `k8s` `.sops.yaml` (leave only `&flux-new`/`age: *flux-new`) and run `sops updatekeys --yes` again using the new key. Commit and merge the `k8s` PR:
 
    ```sh
    cd ~/k8s
@@ -145,55 +173,82 @@ The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) document
 
 - All listed guest recipients share the same encrypted `secrets/homelab.yaml`. Every kube guest can decrypt both `k3s_cluster_token` and `flux_sops_age_key`; compromise of any guest host key exposes both. This is broad trust rather than least privilege. Split secrets or use separate recipient sets if guest trust levels diverge.
 - K3s secrets-at-rest encryption is not configured. Kubernetes Secrets are stored in etcd without an encryption provider config; enable k3s secrets encryption and manage the encryption key separately if stronger at-rest protection is needed.
-- k3s periodic embedded-etcd snapshots are enabled by default and stored locally on each server, but there is no configured off-host or retained etcd backup, no full etcd backup/restore runbook, and no PVC or other Kubernetes state backup. The `gitops` README notes manual restore with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>`, but snapshot availability is not guaranteed. Take a manual k3s etcd snapshot and copy it off-host before a k3s upgrade if you need a rollback point, and treat PVC data as unbacked-up.
+- k3s periodic embedded-etcd snapshots are enabled by default and stored locally under `/var/lib/rancher/k3s/server/db/snapshots` on each server, but they are not an off-host backup, are lost with the VM disk, and no off-host or retained etcd backup is configured. There is no tested in-repo restore runbook; restoring requires the complete official k3s backup/restore and HA procedures at <https://docs.k3s.io/datastore/backup-restore> and <https://docs.k3s.io/datastore/ha-embedded>. PVC or other Kubernetes state backups are not implemented; take a manual k3s etcd snapshot and copy it off-host before a k3s upgrade if you need a rollback point, and treat PVC data as unbacked-up.
 
 ## Key recovery and rotation
 
-The admin SSH key (`~/.ssh/id_ed25519`) is the only SOPS recipient outside the VMs, so back it up offline in a password manager or encrypted media. It can decrypt every secret and rekey recipients. Guest SSH host keys are also recipients and can decrypt and rekey secrets from inside their guest, but they live on the VM disks. If the admin key is lost, recovery requires a surviving guest host key that is listed in `.sops.yaml` and still present on its VM disk; if the admin key and all guest host keys are lost, encrypted secrets cannot be recovered.
+The admin SSH key (`~/.ssh/id_ed25519`) is the only SOPS recipient outside the VMs. An offline off-host backup of this key is required before bootstrap, host recovery, or key rotation. Copies or archives kept only on this local workspace are not sufficient or authoritative and can be lost with the workspace or VM disk. The admin key can decrypt every secret and rekey recipients. Guest SSH host keys are also recipients and can decrypt and rekey secrets from inside their guest, but they live on the VM disks. If the admin key is lost, recovery requires a surviving guest host key that is listed in `.sops.yaml` and still present on its VM disk; if the admin key and all guest host keys are lost, encrypted secrets cannot be recovered.
 
-Guest SSH host keys live on each VM's writable disk under `/etc/ssh/` and persist across reboots. The admin key can recover or rekey secrets, but each guest still needs its own enrolled host key on disk to decrypt secrets at activation. Back up guest host keys separately if you need the same SSH host identity or a recovery recipient after restoring a disk.
+If you keep an encrypted archive of keys or secrets, note that this repo's SOPS/age archives are encrypted to SSH-derived recipients, not passphrase-encrypted, so restoring an archive still requires one of those recipient private keys.
+
+Guest SSH host keys live on each VM's writable disk under `/etc/ssh/` and persist across reboots. The admin key can recover or rekey secrets, but each guest still needs its own enrolled host key on disk to decrypt secrets at activation. Back up guest host keys separately and off-host if you need the same SSH host identity or a recovery recipient after restoring a disk.
 
 Never commit private keys to git or bake them into disk images.
 
 ### Rotating to a new guest identity
 
-Resetting a disk/state is only a normal recovery path for joiners `kube-2` and `kube-3`. Do not reset `kube-1` standalone: it has `clusterInit = true` and no `serverAddr`, so wiping its disk starts a fresh embedded-etcd cluster and breaks `kube-2` and `kube-3`. Recover `kube-1` by restoring an etcd snapshot with `k3s server --cluster-reset --cluster-reset-restore-path <snapshot>` or by rebuilding all three nodes together. Deleting a VM disk does not remove that node's etcd member from the remaining cluster; membership cleanup or snapshot restore must be handled separately. See [Upgrading](upgrading.md) and the `gitops` README.
+Resetting a disk/state is only a normal recovery path for joiners `kube-2` and `kube-3`. Reset one joiner at a time only after confirming the other two servers are healthy, and never start a replacement while its old Kubernetes Node or old embedded-etcd member remains.
 
-A fresh VM or one whose disk was deleted generates a new host SSH key on first boot. The host copies the VM base image into a new disk once; existing disks are reused. After resetting a joiner's disk, remove any stale known_hosts entry for the guest and its IP, for example:
+1. On the host, stop the VM service and verify it is inactive before deleting files:
 
-```sh
-ssh-keygen -R kube-2
-ssh-keygen -R 10.0.0.12
-```
+   ```sh
+   sudo systemctl stop vm-kube-2.service
+   systemctl is-active vm-kube-2.service
+   ```
 
-To let a k3s VM decrypt secrets again:
+   `is-active` must report `inactive` before continuing.
 
-1. On the new VM, read `/etc/ssh/ssh_host_ed25519_key.pub`.
-2. In `.sops.yaml`, replace the old guest anchor value under `keys` with the new public key (or add a new anchor and remove the old one). Update the `creation_rules` entry for `secrets/.*\.yaml$` so `key_groups[].age` references the new anchor and no longer lists the old guest recipient. Leaving the old recipient listed keeps the old key able to decrypt, and appending the new key without updating `key_groups` is insufficient. For example:
+2. Delete the old Kubernetes Node from a surviving server context:
+
+   ```sh
+   export KUBECONFIG="$HOME/.kube/homelab.yaml"
+   kubectl delete node kube-2
+   ```
+
+   K3s normally removes the Node's etcd member when the Node object is deleted. On a surviving server (for example `kube-3`), verify the embedded-etcd member list before starting the replacement. `etcdctl` is not bundled by k3s here; provide a matching `etcdctl` on the surviving server and use the k3s etcd certificates:
+
+   ```sh
+   etcdctl --endpoints=https://127.0.0.1:2379 \
+     --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt \
+     --cert=/var/lib/rancher/k3s/server/tls/etcd/client.crt \
+     --key=/var/lib/rancher/k3s/server/tls/etcd/client.key \
+     member list
+   ```
+
+   If the old `kube-2` member is still listed, remove it with the same connection flags using `member remove <member-id>`, then repeat `member list` to verify only the remaining healthy servers remain. Do not start the fresh joiner until the stale member is gone. See <https://docs.k3s.io/datastore/ha-embedded> and <https://docs.k3s.io/datastore/backup-restore>.
+
+3. With the VM still stopped, delete its state directory so both disk and EFI vars are regenerated from the current base image: `sudo rm -rf /var/lib/vms/kube-2`.
+
+4. Start `sudo systemctl start vm-kube-2.service`. The fresh guest generates a new SSH host key; comin and k3s may fail until it is rekeyed.
+
+5. Clear stale known-hosts entries (`ssh-keygen -R kube-2` and `ssh-keygen -R 10.0.0.12`), read the new guest key, and replace the existing `&kube-2` anchor value in `.sops.yaml` with the new public key. Do not append duplicate anchors; the `key_groups` reference stays. Add a new anchor only when adding a new node, and remove old anchors/references when removing a node. Update the `creation_rules` entry for `secrets/.*\.yaml$` so `key_groups[].age` still references the right anchors. For example:
 
    ```yaml
    keys:
      - &admin ssh-ed25519 AAAA... admin
-     - &kube-1 ssh-ed25519 AAAA... kube-1
+     - &kube-2 ssh-ed25519 AAAA... kube-2
    creation_rules:
      - path_regex: secrets/.*\.yaml$
        key_groups:
          - age:
              - *admin
-             - *kube-1
+             - *kube-2
    ```
 
-3. Re-wrap the existing encrypted data key for the remaining recipients without re-entering secrets. Run this from the dev shell using the admin key or another current recipient key:
+6. Re-wrap the secrets from the dev shell using the admin key or another current recipient key, commit the updated `.sops.yaml` and `secrets/homelab.yaml`, and merge the PR. Comin applies the updated secret and k3s joins using its configured `serverAddr`:
 
    ```sh
    nix develop . --command sops updatekeys --yes secrets/homelab.yaml
    ```
 
-4. Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow. `comin` on the guest picks up the change on its next poll.
-5. If the guest still needs a manual switch, run this on a NixOS host from the `gitops` checkout (not inside `nix develop`):
+7. Verify `kubectl get nodes`, verify the etcd member list shows three healthy members again, and verify Flux and workloads are healthy before touching another server. A manual guest switch, if needed, runs on a NixOS host from the `gitops` checkout (not inside `nix develop`):
 
    ```sh
    nixos-rebuild switch --flake .#kube-2 --target-host root@10.0.0.12
    ```
 
-Repeat for each k3s node whose key changed, and run `just kubeconfig` again if the cluster kubeconfig needs refreshing. There is no host recipient to rotate because the host has no SOPS secrets.
+Do not reset `kube-1` standalone. `kube-1` has `clusterInit = true` and no `serverAddr`; wiping its disk starts a fresh embedded-etcd cluster and breaks `kube-2` and `kube-3`. Deleting a VM disk does not remove that node's etcd member from the remaining cluster.
+
+There is no tested in-repo snapshot restore runbook yet. Local k3s snapshots under `/var/lib/rancher/k3s/server/db/snapshots` live on the guest disk, are lost with the VM disk, and are not an off-host backup. Restoring from an embedded-etcd snapshot requires the complete official k3s backup/restore and HA procedure (coordinated stopping of all servers, token handling, restoring on `kube-1` with `--cluster-reset --cluster-reset-restore-path`, and peer state handling for other servers) at <https://docs.k3s.io/datastore/backup-restore> and <https://docs.k3s.io/datastore/ha-embedded>. Do not improvise a partial restore from this repo.
+
+The documented fallback for a lost `kube-1` is rebuilding all three nodes together: stop all three VM services and verify they are inactive, remove all three `/var/lib/vms/kube-*` state directories, boot each briefly to collect new SSH host keys and stop all three again, replace the values of the existing `&kube-1`, `&kube-2`, and `&kube-3` anchors in `.sops.yaml` (do not append duplicates), run `sops updatekeys --yes secrets/homelab.yaml`, clear stale known-hosts entries, and merge the PR. Wait for host comin to apply the merge, start `vm-kube-1.service` first and wait for Ready and Flux Ready, then start `kube-2` and `kube-3` one at a time and verify nodes, etcd members, Flux, and workloads. See [Upgrading](upgrading.md#kube-1-and-etcd-restore) and the `gitops` README for the full sequence. There is no host recipient to rotate because the host has no SOPS secrets.
