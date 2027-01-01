@@ -2,32 +2,40 @@
 
 ## Fresh WSL host
 
+Run these steps on the `homelab-wsl` host itself.
+
 1. Enable flakes for the bootstrap shell:
 
    ```sh
    export NIX_CONFIG="experimental-features = nix-command flakes"
    ```
 
-2. Clone the infrastructure repo and enter the dev shell:
+2. Clone the infrastructure repo using a temporary git shell:
 
    ```sh
    nix shell nixpkgs#git
    git clone https://github.com/oojhome/gitops.git ~/gitops
+   exit
+   ```
+
+3. Enter the dev shell:
+
+   ```sh
    cd ~/gitops
    nix develop
    ```
 
-3. Start the host and its VMs:
+4. Start the host and its VMs:
 
    ```sh
    just switch
    ```
 
-   `just switch` switches `homelab-wsl`: it prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11-13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests are explicit `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix` files using shared `modules/vm.nix`; there is no `inventory.nix`.
+   `just switch` switches `homelab-wsl`: it prints a warning, requires typing `yes`, and runs `nh os switch .#homelab-wsl`. The host runs QEMU/KVM VMs `kube-1/2/3` (static IPs `10.0.0.11-13` on `virbr0`). Host settings that make WSL work: `networking.nat.externalInterface = "eth0"` and forced `firewall.service`. Guests are explicit `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix` files using shared `guests/kube.nix` and `modules/vm.nix`; there is no `inventory.nix`.
 
    The host's manual switch installs `comin` and builds the VM base image. The host copies the base image into each new VM disk once; later switches do not overwrite existing disks. Fresh VMs include `comin`. Host switches do not restart running VMs; see [Upgrading](upgrading.md) for VM restarts.
 
-4. On a fresh cluster, enroll the k3s VM SSH host keys in SOPS:
+5. On a fresh cluster, enroll the k3s VM SSH host keys in SOPS:
 
    ```sh
    for h in kube-1 kube-2 kube-3; do
@@ -36,15 +44,17 @@
    done
    ```
 
-   Add those `ssh-ed25519` lines to `.sops.yaml`, then re-wrap the secrets:
+   In `.sops.yaml`, replace the existing `kube-1/2/3` anchors under `keys` (or add new anchors) with these public keys, and make sure the `creation_rules` entry for `secrets/.*\.yaml$` lists the anchors under `key_groups[].age`. Simply appending keys without referencing them in the `creation_rules` `key_groups` list, or leaving old anchors referenced, is insufficient. See [Rotating to a new guest identity](secrets-and-backups.md#rotating-to-a-new-guest-identity) for the structure.
+
+   Re-wrap the secrets from the dev shell:
 
    ```sh
-   sops updatekeys --yes secrets/homelab.yaml
+   nix develop . --command sops updatekeys --yes secrets/homelab.yaml
    ```
 
    Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow. Each k3s VM decrypts `k3s_cluster_token` with its own SSH host key, and `comin` on each guest picks up the merged change on its next poll. If a guest needs a manual switch, use the guest recovery command in [Upgrading](upgrading.md). The host has no SOPS secrets and no host key recipient. See [Secrets and backups](secrets-and-backups.md) for key handling and rotation.
 
-5. Refresh kubeconfig and inspect the cluster:
+6. Refresh kubeconfig and inspect the cluster:
 
    ```sh
    just kubeconfig
@@ -52,11 +62,11 @@
    just status
    ```
 
-   `just kubeconfig` fetches the kubeconfig from `kube-1`, rewrites the server to its IP, and writes `~/.kube/homelab.yaml` with mode `0600`. It skips SSH host-key checking because guest host keys live on their VM disks.
+   `just kubeconfig` fetches the kubeconfig from hostname `kube-1` and rewrites the server to `kube-1`'s `homelab.vm.ip` evaluated from the flake (currently `10.0.0.11:6443`). It writes `~/.kube/homelab.yaml` with mode `0600` and skips SSH host-key checking because guest host keys live on their VM disks. `scripts/kubeconfig.sh` still assumes the guest hostname `kube-1`, and `kube-2`/`kube-3` point `serverAddr` at `10.0.0.11:6443`, so changing `kube-1`'s hostname or IP requires updating those guest configs and scripts too.
 
-   On an existing cluster whose VM host keys are already enrolled, `just bootstrap` runs the guarded switch and waits for the k3s nodes and Flux in one command.
+   On an existing cluster whose VM host keys are already enrolled, `just bootstrap` runs the guarded switch and waits for the cluster in one command. `scripts/bootstrap.sh` derives the expected Ready node count from `homelab.guests` (currently 3) and then waits for the Flux Kustomization.
 
-`kube-1` deploys Flux declaratively through k3s manifests generated from the flake-pinned `k8s` input and a sops-nix template for `flux-system/sops-age`; no script or systemd bootstrap service is used. See [Kubernetes and Flux](kubernetes.md) for the Flux layout and upgrade flow.
+`kube-1` deploys Flux declaratively through k3s manifests generated from the flake-pinned `k8s` input and a sops-nix template for `flux-system/sops-age`. There is no guest-side Flux bootstrap script or systemd bootstrap service; the repository's `scripts/bootstrap.sh` is only the operator helper behind `just bootstrap`. See [Kubernetes and Flux](kubernetes.md) for the Flux layout and upgrade flow.
 
 ## Adding a VM
 
@@ -64,4 +74,5 @@
 - Create `guests/kube-N.nix` importing `./kube.nix`, setting `networking.hostName` and the `homelab.vm` options (`ip`, `mac`, `vcpu`, `mem`, `diskSize`, `cpuQuota`, `memoryHigh`), plus the k3s role settings (`clusterInit` only on `kube-1`, `serverAddr` on the others). Register the matching `nixosConfigurations.<name>` entry in `flake.nix` using `./guests/kube-N.nix`.
 - Do not add a per-VM host service block. `modules/vm-host.nix` derives the `vm-<name>` systemd unit, tap interface, bridge/NAT config, and `/etc/hosts` entry from `homelab.guests`.
 - The new VM disk is copied once from the current base image. `guests/kube.nix` enables `comin` and `sops-nix` through the shared modules; make sure `networking.hostName` matches the flake attribute (or set `services.comin.hostname` explicitly).
-- Read the new guest's `/etc/ssh/ssh_host_ed25519_key.pub` and enroll it in `.sops.yaml` as described in [Secrets and backups](secrets-and-backups.md).
+- Read the new guest's `/etc/ssh/ssh_host_ed25519_key.pub` and update `.sops.yaml` as described in [Secrets and backups](secrets-and-backups.md).
+- `scripts/bootstrap.sh` derives the expected Ready node count from `homelab.guests`, so adding a guest updates the wait count automatically. `scripts/kubeconfig.sh` still connects to hostname `kube-1` and `kube-2`/`kube-3` reference its IP in `serverAddr`, so keep `kube-1` as the bootstrap node or update those scripts and guest configs.

@@ -8,13 +8,18 @@
 
 ## Clone and enter the dev shell
 
+Clone `gitops` and the sibling repos side by side under your home directory. `k8s` and `containers` are needed for application work, `docs` for this site, and `iac` when changing organization settings:
+
 ```sh
 git clone git@github.com:oojhome/gitops.git ~/gitops
+git clone git@github.com:oojhome/k8s.git ~/k8s
+git clone git@github.com:oojhome/containers.git ~/containers
+git clone git@github.com:oojhome/docs.git ~/docs
 cd ~/gitops
 nix develop
 ```
 
-The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellcheck`, `cocogitto`, `gh`, `sops`, `age`, `kubectl`, `flux`, and `openssh`. Entering it also installs the git hooks.
+Each repository has its own flake and dev shell; `nix develop` inside the relevant repo provides its tools. In `gitops`, the dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellcheck`, `cocogitto`, `gh`, `sops`, `age`, `kubectl`, `flux`, and `openssh`. Entering it also installs the git hooks.
 
 ## Repositories
 
@@ -29,14 +34,15 @@ The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellc
 
 | Command | Purpose |
 | --- | --- |
-| `just bootstrap` | Switch the host and wait for k3s nodes and Flux |
+| `just bootstrap` | Switch the host and wait for configured k3s nodes and Flux |
 | `just switch` | Manually switch `homelab-wsl` (bootstrap/recovery only; prompts) |
 | `just kubeconfig` | Fetch `~/.kube/homelab.yaml` from `kube-1` |
 | `just status` | Show nodes and Flux status |
-| `just ci` | Run the checks used by CI |
+| `just ci` | Run `check`, `lint`, and format check used by CI |
 | `just check` | Evaluate all NixOS configurations and dev shell |
 | `just lint` | Run repository linters |
 | `just format` | Format repository files |
+| `just format-check` | Check formatting without modifying files |
 | `just edit-secrets` | Edit encrypted guest secrets with SOPS |
 | `just update` | Update `flake.lock` inputs other than the pinned `k8s` bootstrap snapshot |
 | `just update-k8s` | Refresh the pinned `k8s` Flux bootstrap manifests in `flake.lock` |
@@ -49,6 +55,7 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Cha
 
 - `homelab-wsl`: the only NixOS host; runs QEMU VMs `kube-1/2/3` for k3s.
 - The host has no SOPS secrets; guest secrets decrypt inside the k3s VMs.
+- Run host-local commands on `homelab-wsl`, where `/etc/hosts` maps `kube-1/2/3` and the VM bridge `virbr0` exists. `just bootstrap`, `just switch`, `just kubeconfig`, `just status`, and `nixos-rebuild switch --flake .#kube-N --target-host root@10.0.0.11` are intended to run there, not from an unrelated workstation.
 
 ## How it fits together
 

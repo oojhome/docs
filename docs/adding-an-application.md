@@ -87,5 +87,5 @@ Kubernetes secrets are SOPS/age encrypted in the `k8s` repo and decrypted by Flu
 
 ## Storage and exposure
 
-- `local-path` is the default StorageClass and is single-node only. There is no shared/replicated storage or PVC backup solution yet; keep stateful workloads single-replica with backups until that is chosen.
+- `local-path` is the default StorageClass and is single-node only. Shared or replicated storage and PVC backups are not implemented; keep stateful workloads single-replica and do not rely on PVC backups.
 - Services default to `ClusterIP`; with `KUBECONFIG="$HOME/.kube/homelab.yaml"` exported, use `kubectl -n <app> port-forward svc/<app> 8080:80` for local access. Ingress hostnames, TLS certificates, and external DNS are not standardized yet.

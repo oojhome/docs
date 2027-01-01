@@ -17,30 +17,63 @@ Normal updates flow through `gitops` `main` and comin; there is no deploy-rs or 
   ```
 
 - Restart-required host changes (VM memory/CPU, QEMU args): host switches do not restart running VMs (`restartIfChanged = false`). Each VM runs as a `vm-kube-N` systemd unit on the host; restart the affected unit deliberately, one VM at a time, for example `sudo systemctl restart vm-kube-1`. VM base images are copied into each VM disk once.
-- Kernel/bootloader updates: schedule a manual rolling reboot, one node at a time:
 
-  ```sh
-  export KUBECONFIG="$HOME/.kube/homelab.yaml"
-  kubectl drain kube-1 --ignore-daemonsets --delete-emptydir-data
-  ssh root@10.0.0.11 reboot
-  kubectl wait --for=condition=Ready node/kube-1 --timeout=300s
-  ssh root@10.0.0.11 systemctl is-active k3s
-  kubectl get --raw='/readyz?verbose'
-  kubectl uncordon kube-1
-  ```
+## Rolling reboot
 
-  Confirm the node is Ready and etcd is healthy before uncordoning. Repeat for `kube-2` (`10.0.0.12`) and `kube-3` (`10.0.0.13`).
+Schedule kernel or bootloader reboots one node at a time in the order `kube-2`, `kube-3`, then `kube-1` last. `~/.kube/homelab.yaml` from `just kubeconfig` points at `kube-1` (`10.0.0.11`), so do not reboot `kube-1` until kubeconfig points at another healthy server.
+
+For `kube-2`:
+
+```sh
+export KUBECONFIG="$HOME/.kube/homelab.yaml"
+kubectl drain kube-2 --ignore-daemonsets --delete-emptydir-data
+ssh root@10.0.0.12 reboot
+# Wait for the node to actually leave Ready before waiting for it to return.
+until [ "$(kubectl get node kube-2 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" != "True" ]; do sleep 2; done
+kubectl wait --for=condition=Ready node/kube-2 --timeout=300s
+ssh root@10.0.0.12 systemctl is-active k3s
+kubectl get --raw='/readyz?verbose'
+kubectl uncordon kube-2
+```
+
+Repeat the same steps for `kube-3` using IP `10.0.0.13`. Confirm the node is Ready and `k3s` and etcd are healthy before uncordoning.
+
+Before rebooting `kube-1` last, point kubeconfig at `kube-2`:
+
+```sh
+sed 's#https://10.0.0.11:6443#https://10.0.0.12:6443#' ~/.kube/homelab.yaml > /tmp/homelab-kube-2.yaml
+chmod 600 /tmp/homelab-kube-2.yaml
+export KUBECONFIG=/tmp/homelab-kube-2.yaml
+kubectl drain kube-1 --ignore-daemonsets --delete-emptydir-data
+ssh root@10.0.0.11 reboot
+until [ "$(kubectl get node kube-1 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" != "True" ]; do sleep 2; done
+kubectl wait --for=condition=Ready node/kube-1 --timeout=300s
+ssh root@10.0.0.11 systemctl is-active k3s
+kubectl get --raw='/readyz?verbose'
+kubectl uncordon kube-1
+rm -f /tmp/homelab-kube-2.yaml
+just kubeconfig
+export KUBECONFIG="$HOME/.kube/homelab.yaml"
+```
+
+The SSH connection closing with a non-zero status during reboot is expected. The readiness loop prevents `kubectl wait` from returning on the stale Ready condition, and the `/readyz?verbose` check uses the alternate API endpoint while `kube-1` is down.
 
 ## k3s / etcd
 
-Comin updates all three kube VMs independently. A k3s package/config bump restarts `k3s` on every node, so do not let all three apply simultaneously.
+Comin updates all three kube VMs independently. A k3s package or config bump restarts `k3s` on every node, so do not let all three apply simultaneously. etcd snapshots and restore are not automated or documented yet; take a manual k3s etcd snapshot before a k3s upgrade if you need a rollback point.
 
-1. Test the bump on one node with a `testing-kube-1` branch; verify it is healthy and reboot-safe, then merge and delete the testing branch as above.
-2. On the other two nodes, suspend comin (`ssh root@10.0.0.12 comin suspend` and `ssh root@10.0.0.13 comin suspend`) before merging the bump to `main`.
-3. Let `kube-1` apply `main`; wait until it is Ready and etcd has quorum.
-4. Resume comin on `kube-2`; wait for Ready/etcd health.
-5. Resume comin on `kube-3`; wait for Ready/etcd health.
-6. `comin resume` is per-node; check `comin status` on each node.
+1. Test the bump on `kube-1` with a `testing-kube-1` branch. comin applies it with `switch-to-configuration test`, so this checks k3s health only; test mode does not stage the bootloader and does not verify reboot-safety.
+2. Suspend comin on the other nodes before merging:
+
+   ```sh
+   ssh root@10.0.0.12 comin suspend
+   ssh root@10.0.0.13 comin suspend
+   ```
+
+3. Merge the bump to `main` and delete or reset `testing-kube-1` so `kube-1` stops tracking the test branch and applies `main` with `switch`. Wait until `kube-1` is Ready and etcd has quorum.
+4. If the bump changes boot or kernel behavior, verify reboot-safety with the rolling reboot procedure, `kube-2` then `kube-3` then `kube-1` last. Resume comin on `kube-2` before its turn, wait for it to apply `main` and return Ready and healthy, then reboot and verify it; do the same for `kube-3`; reboot `kube-1` last with kubeconfig pointed at another node.
+5. If no reboot is needed, resume comin on `kube-2` and `kube-3` one at a time and wait for each to apply `main` and return Ready and healthy before continuing.
+6. Check `comin status` on each node.
 
 ## Rollback notes
 

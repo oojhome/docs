@@ -6,14 +6,14 @@
 - Topology (IPs, MACs, gateway, CIDR, CPU/memory/disk sizes) is explicit in `guests/kube-1.nix`, `guests/kube-2.nix`, and `guests/kube-3.nix`, with shared guest configuration in `guests/kube.nix` and `modules/vm.nix`; currently `10.0.0.11-13` with `kube-1` initializing the cluster. There is no `inventory.nix`.
 - Each kube VM runs `comin` for NixOS updates. See [Upgrading](upgrading.md).
 - VM memory is governed by `MemoryHigh`, a soft throttle: guests reclaim or throttle under pressure instead of being hard-killed.
-- `just kubeconfig` refreshes `~/.kube/homelab.yaml`. Export `KUBECONFIG="$HOME/.kube/homelab.yaml"` or pass `--kubeconfig ~/.kube/homelab.yaml` to `kubectl` and Flux commands. `just status` shows nodes and Flux status.
+- `just kubeconfig` refreshes `~/.kube/homelab.yaml` from hostname `kube-1` and rewrites the server to `kube-1`'s flake-evaluated `homelab.vm.ip` (currently `10.0.0.11:6443`); changing `kube-1`'s hostname or IP still requires updating guest `serverAddr` values and `scripts/kubeconfig.sh` assumptions. Export `KUBECONFIG="$HOME/.kube/homelab.yaml"` or pass `--kubeconfig ~/.kube/homelab.yaml` to `kubectl` and Flux commands. `just status` shows nodes and Flux status. `just bootstrap` derives the expected Ready node count from `homelab.guests` (currently 3); see [Bootstrapping](bootstrapping.md) before changing the guest count.
 
 ## Flux
 
 - `oojhome/k8s` holds the pinned Flux v2.10.2 install (`gotk-components.yaml`, source and kustomize controllers) and sync objects under `clusters/homelab/flux-system/`.
 - Application manifests are raw YAML under `clusters/homelab/apps` with no `kustomization.yaml` files. The Flux Kustomization path is `./clusters/homelab/apps`.
 - `k8s` has its own Nix dev shell and flake validation. Run `nix run .#validate` or `nix flake check` before merging; CI runs validation too.
-- `oojhome/gitops` pins `k8s` as a non-flake flake input. `kube-1` deploys the pinned Flux manifests declaratively through k3s manifests (`services.k3s.manifests` for `gotk-components.yaml` and `gotk-sync.yaml`). There is no bootstrap shell script or systemd bootstrap service, and no manual `kubectl apply` is needed.
+- `oojhome/gitops` pins `k8s` as a non-flake flake input. `kube-1` deploys the pinned Flux manifests declaratively through k3s manifests (`services.k3s.manifests` for `gotk-components.yaml` and `gotk-sync.yaml`). There is no guest-side Flux bootstrap script or systemd bootstrap service, and no manual `kubectl apply` is needed; the repository's `scripts/bootstrap.sh` is only the operator helper behind `just bootstrap`.
 - A sops-nix template renders `flux-system/sops-age` from the SOPS-managed `flux_sops_age_key` as `01-sops-age.yaml` between the components and sync manifests, so Flux can decrypt Kubernetes secrets. Flux uses `decryption.provider: sops`. See [Secrets and backups](secrets-and-backups.md) for key handling.
 - The k3s manifests own `flux-system` and are re-applied on boot, which heals partial installs. Flux's root Kustomization only reconciles `./clusters/homelab/apps`, so there is one owner and no field-manager fighting.
 - Flux watches the public `k8s` repo over HTTPS (no deploy key or GitHub App) and reconciles apps every minute and on source changes.
