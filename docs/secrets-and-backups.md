@@ -91,7 +91,7 @@ The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) document
    umask 077
    new_key="$(mktemp)"
    chmod 600 "$new_key"
-   nix develop . --command age-keygen -pq=false -o "$new_key"
+   nix develop . --command age-keygen -pq=false > "$new_key"
    new_public="$(nix develop . --command age-keygen -y "$new_key")"
    ```
 
@@ -121,6 +121,7 @@ The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) document
 
    ```sh
    export KUBECONFIG="$HOME/.kube/homelab.yaml"
+   nix develop --command flux reconcile kustomization flux-system --with-source
    nix develop --command kubectl -n flux-system wait kustomization/flux-system --for=condition=Ready --timeout=120s
    ```
 
