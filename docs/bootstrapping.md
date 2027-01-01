@@ -54,6 +54,8 @@ Run these steps on the `homelab-wsl` host itself.
 
    Commit the updated `.sops.yaml` and `secrets/homelab.yaml` through the normal PR flow. Each k3s VM decrypts `k3s_cluster_token` with its own SSH host key, and `comin` on each guest picks up the merged change on its next poll. If a guest needs a manual switch, use the guest recovery command in [Upgrading](upgrading.md). The host has no SOPS secrets and no host key recipient. See [Secrets and backups](secrets-and-backups.md) for key handling and rotation.
 
+   Fresh-cluster order matters: do not run `just bootstrap` before the guest host keys are enrolled and comin has applied the updated secret. `scripts/bootstrap.sh` switches the host and then waits for the configured Ready node count and Flux, so it times out if the guests cannot decrypt the k3s token yet. After the keys are merged and the cluster forms, use `just kubeconfig`, `just status`, or `just bootstrap` on the already-keyed cluster.
+
 6. Refresh kubeconfig and inspect the cluster:
 
    ```sh
@@ -62,7 +64,7 @@ Run these steps on the `homelab-wsl` host itself.
    just status
    ```
 
-   `just kubeconfig` fetches the kubeconfig from hostname `kube-1` and rewrites the server to `kube-1`'s `homelab.vm.ip` evaluated from the flake (currently `10.0.0.11:6443`). It writes `~/.kube/homelab.yaml` with mode `0600` and skips SSH host-key checking because guest host keys live on their VM disks. `scripts/kubeconfig.sh` still assumes the guest hostname `kube-1`, and `kube-2`/`kube-3` point `serverAddr` at `10.0.0.11:6443`, so changing `kube-1`'s hostname or IP requires updating those guest configs and scripts too.
+   `just kubeconfig` resolves the bootstrap guest from the flake configuration (the `homelab.guests` entry with `services.k3s.clusterInit = true`, currently `kube-1`) and its `homelab.vm.ip` (currently `10.0.0.11:6443`), fetches the kubeconfig over the local bridge, and writes `~/.kube/homelab.yaml` with mode `0600`. It skips SSH host-key checking because guest host keys live on their VM disks. Changing the bootstrap guest or its IP still requires updating the joiner `serverAddr` values in the other guest configs.
 
    On an existing cluster whose VM host keys are already enrolled, `just bootstrap` runs the guarded switch and waits for the cluster in one command. `scripts/bootstrap.sh` derives the expected Ready node count from `homelab.guests` (currently 3) and then waits for the Flux Kustomization.
 
@@ -75,4 +77,4 @@ Run these steps on the `homelab-wsl` host itself.
 - Do not add a per-VM host service block. `modules/vm-host.nix` derives the `vm-<name>` systemd unit, tap interface, bridge/NAT config, and `/etc/hosts` entry from `homelab.guests`.
 - The new VM disk is copied once from the current base image. `guests/kube.nix` enables `comin` and `sops-nix` through the shared modules; make sure `networking.hostName` matches the flake attribute (or set `services.comin.hostname` explicitly).
 - Read the new guest's `/etc/ssh/ssh_host_ed25519_key.pub` and update `.sops.yaml` as described in [Secrets and backups](secrets-and-backups.md).
-- `scripts/bootstrap.sh` derives the expected Ready node count from `homelab.guests`, so adding a guest updates the wait count automatically. `scripts/kubeconfig.sh` still connects to hostname `kube-1` and `kube-2`/`kube-3` reference its IP in `serverAddr`, so keep `kube-1` as the bootstrap node or update those scripts and guest configs.
+- `scripts/bootstrap.sh` derives the expected Ready node count from `homelab.guests`, so adding a guest updates the wait count automatically. `scripts/kubeconfig.sh` derives both the bootstrap guest name and IP from the flake configuration, so keep `clusterInit = true` only on the intended bootstrap guest and update the joiners' `serverAddr` when its IP changes.

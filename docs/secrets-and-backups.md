@@ -1,6 +1,6 @@
 # Secrets and backups
 
-This page covers SOPS/age keys and secret operations only. The homelab does not currently implement or document etcd snapshots and restore, PVC or other Kubernetes state backups, or rotation procedures for `k3s_cluster_token` and `flux_sops_age_key`.
+This page covers SOPS/age key handling and secret operations. Automated etcd snapshots, documented etcd restore, PVC or other Kubernetes state backups, and `k3s_cluster_token` rotation are not implemented or documented yet. `flux_sops_age_key` rotation is summarized below and documented in the `gitops` README.
 
 ## How secrets are managed
 
@@ -30,15 +30,22 @@ nix develop . --command sops secrets/homelab.yaml
 
 Declare each secret in a NixOS module with `sops.secrets.<name> = { ... };` and reference `config.sops.secrets.<name>.path`.
 
-`secrets/homelab.yaml` contains `k3s_cluster_token` for the three k3s nodes and `flux_sops_age_key` for Flux.
+`secrets/homelab.yaml` contains `k3s_cluster_token` for the three k3s nodes and `flux_sops_age_key` for Flux. Keep `flux_sops_age_key` a single-line private key, not a multi-line age key file with comments, so the rendered Secret YAML stays valid.
 
 ## Kubernetes secrets with Flux
 
 `secrets/homelab.yaml` contains `flux_sops_age_key`, the age private key used to decrypt SOPS-encrypted Kubernetes secrets. The matching public recipient is in `oojhome/k8s` `.sops.yaml`. `kube-1` renders the private key into the `flux-system/sops-age` Secret through a sops-nix template deployed by k3s manifests; Flux uses it via `decryption.provider: sops` on the root Kustomization.
 
-The `k8s` `.sops.yaml` creation rule matches `clusters/.*secret\.yaml$`, so encrypted secret files must end in `secret.yaml` under `clusters/`. Validation requires every `Secret` manifest to have a top-level `sops` block. Encrypt only the secret payload with `encrypted_regex: ^(data|stringData)$`; set it in the `k8s` `.sops.yaml` rule or pass `--encrypted-regex '^(data|stringData)$'`.
+The `k8s` `.sops.yaml` creation rule matches `clusters/.*secret\.yaml$` and sets `encrypted_regex: ^(data|stringData)$`. Secret files must end in `secret.yaml` under `clusters/`; `.yml` secrets are not selected by that rule. Keep only `data` and `stringData` encrypted so API version, kind, and metadata stay readable. Validation requires every `Secret` manifest to have a valid top-level `sops` block.
 
-The cluster age private key is not a standalone file in `k8s`. Extract it locally from `gitops` to a mode `0600` temporary file without printing it:
+Create a plaintext YAML file at `clusters/homelab/apps/<app>/secret.yaml` with a `Secret` manifest, then encrypt it in place. Initial encryption uses the public recipient in the `k8s` `.sops.yaml`; never commit the plaintext file:
+
+```sh
+cd ~/k8s
+nix develop --command sops --encrypt --in-place clusters/homelab/apps/<app>/secret.yaml
+```
+
+To edit or update an existing encrypted secret, extract `flux_sops_age_key` from `gitops` to a mode `0600` temporary file without printing it:
 
 ```sh
 cd ~/gitops
@@ -52,8 +59,6 @@ In the same shell, use `SOPS_AGE_KEY_FILE` for SOPS commands in the `k8s` repo:
 
 ```sh
 cd ~/k8s
-SOPS_AGE_KEY_FILE="$age_key" nix develop --command sops --encrypt --in-place clusters/homelab/apps/<app>/secret.yaml
-# or edit an existing secret in place:
 SOPS_AGE_KEY_FILE="$age_key" nix develop --command sops clusters/homelab/apps/<app>/secret.yaml
 ```
 
@@ -64,7 +69,7 @@ rm -f "$age_key"
 unset age_key
 ```
 
-To update an existing Kubernetes secret, edit it in place, commit and merge, then wait for Flux to reconcile before restarting the Deployment because `envFrom` Secret changes do not roll pods automatically:
+Commit and merge the secret update, then wait for Flux to reconcile before restarting the Deployment because `envFrom` Secret changes do not roll pods automatically:
 
 ```sh
 export KUBECONFIG="$HOME/.kube/homelab.yaml"
@@ -74,6 +79,27 @@ nix develop --command kubectl -n <app> rollout restart deployment/<app>
 ```
 
 Back up the cluster age key along with the rest of `secrets/homelab.yaml`; the admin key or a guest host key can decrypt and rekey it. Never commit plaintext Kubernetes secrets.
+
+### Rotating flux_sops_age_key
+
+The [`gitops` README](https://github.com/oojhome/gitops#flux-bootstrap) documents the full rotation flow in its Flux bootstrap section. Summary:
+
+1. Generate a new age identity and keep its private key out of git until the gitops step.
+2. Add the new public key to the `k8s` `.sops.yaml` alongside the current recipient, then rekey each encrypted `k8s` secret so both recipients can decrypt it. With the current key extracted as `age_key`, run `sops updatekeys --yes` on each encrypted secret:
+
+   ```sh
+   cd ~/k8s
+   SOPS_AGE_KEY_FILE="$age_key" nix develop --command sops updatekeys --yes clusters/homelab/apps/<app>/secret.yaml
+   ```
+
+3. Update `flux_sops_age_key` in `gitops/secrets/homelab.yaml` to the new single-line private key and merge the PR. `comin` applies it on `kube-1`; the sops template restarts `k3s` so the rendered `flux-system/sops-age` Secret is re-read. No host switch or manual VM restart is needed.
+4. Verify Flux can decrypt with the new key, for example by checking the Flux Kustomization is Ready and workloads can consume their secrets. Only then remove the old recipient from `k8s` `.sops.yaml` and run `sops updatekeys --yes` again on the encrypted secrets. A manual re-read fallback is `ssh root@kube-1 systemctl restart k3s`.
+
+## Security caveats
+
+- All listed guest recipients share the same encrypted `secrets/homelab.yaml`. Every kube guest can decrypt both `k3s_cluster_token` and `flux_sops_age_key`; compromise of any guest host key exposes both. This is broad trust rather than least privilege. Split secrets or use separate recipient sets if guest trust levels diverge.
+- K3s secrets-at-rest encryption is not configured. Kubernetes Secrets are stored in etcd without an encryption provider config; enable k3s secrets encryption and manage the encryption key separately if stronger at-rest protection is needed.
+- Automated etcd snapshots, documented etcd restore, and PVC or other Kubernetes state backups are not implemented. Take a manual k3s etcd snapshot before a k3s upgrade if you need a rollback point, and treat PVC data as unbacked-up.
 
 ## Key recovery and rotation
 

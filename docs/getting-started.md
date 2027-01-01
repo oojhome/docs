@@ -15,6 +15,7 @@ git clone git@github.com:oojhome/gitops.git ~/gitops
 git clone git@github.com:oojhome/k8s.git ~/k8s
 git clone git@github.com:oojhome/containers.git ~/containers
 git clone git@github.com:oojhome/docs.git ~/docs
+git clone git@github.com:oojhome/iac.git ~/iac
 cd ~/gitops
 nix develop
 ```
