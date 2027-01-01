@@ -4,3 +4,13 @@ site_url = "https://oojhome.github.io/docs/"
 repo_url = "https://github.com/oojhome/docs"
 edit_uri = "edit/main/docs/"
 copyright = "oojhome"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Bootstrapping" = "bootstrapping.md" },
+  { "Upgrading" = "upgrading.md" },
+  { "Kubernetes and Flux" = "kubernetes.md" },
+  { "Adding an application" = "adding-an-application.md" },
+  { "Secrets and backups" = "secrets-and-backups.md" },
+]

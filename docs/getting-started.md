@@ -49,12 +49,11 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Cha
 - `homelab-wsl`: the only NixOS host; runs QEMU VMs `kube-1/2/3` for k3s.
 - The host has no SOPS secrets; guest secrets decrypt inside the k3s VMs.
 
-## Deployment model
+## How it fits together
 
-- **NixOS updates:** `comin` runs on the host and all kube VMs, polling `gitops` `main` every 60 seconds and activating its `nixosConfigurations.<hostname>`. See [Upgrading](upgrading.md).
-- **Manual recovery:** use `just switch homelab-wsl` or `just bootstrap` for the host, and `nixos-rebuild switch --flake .#kube-N --target-host root@10.0.0.11` for a guest. See [Upgrading](upgrading.md).
-- **k3s and Flux:** `kube-1` bootstraps Flux from the flake-pinned `k8s` input on boot. Flux reconciles raw manifests under `clusters/homelab/apps`. See [Kubernetes and Flux](kubernetes.md).
-- **Kubernetes apps:** images are built in `containers` and pushed to GHCR; manifests live in `k8s`. See [Adding an application](adding-an-application.md).
-- **Flux upgrades:** merge the updated manifests in `k8s`, then bump the `k8s` input in `gitops`; `comin` on `kube-1` applies it without a host switch. See [Kubernetes and Flux](kubernetes.md).
+- **NixOS updates and recovery:** comin on the host and guests pulls `gitops` `main`; manual host and guest recovery commands are in [Upgrading](upgrading.md).
+- **Cluster and Flux:** `kube-1` bootstraps Flux from the pinned `k8s` input and Flux reconciles raw manifests under `clusters/homelab/apps`; see [Kubernetes and Flux](kubernetes.md).
+- **Applications:** add images in `containers` and raw manifests in `k8s`; see [Adding an application](adding-an-application.md).
+- **Secrets:** SOPS/age protects guest secrets and Kubernetes secrets; the host has no SOPS configuration. See [Secrets and backups](secrets-and-backups.md).
 
 There is no self-hosted GitHub Actions runner; all workflows use GitHub-hosted runners because the repositories are public.
