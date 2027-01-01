@@ -14,14 +14,14 @@ cd ~/gitops
 nix develop
 ```
 
-The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellcheck`, `cocogitto`, `gh`, `deploy-rs`, `sops`, `age`, `kubectl`, `fluxcd`, and `openssh`. Entering it also installs the git hooks.
+The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellcheck`, `cocogitto`, `gh`, `sops`, `age`, `kubectl`, `flux`, and `openssh`. Entering it also installs the git hooks.
 
 ## Repositories
 
-- [`gitops`](https://github.com/oojhome/gitops): NixOS host/VM definitions, QEMU VM host, k3s, Flux bootstrap, comin, deploy-rs break-glass, secrets.
-- [`k8s`](https://github.com/oojhome/k8s): Flux bootstrap manifests and Kubernetes app manifests.
+- [`gitops`](https://github.com/oojhome/gitops): NixOS configuration for the `homelab-wsl` host and `kube-1/2/3` guests, shared modules, k3s, Flux bootstrap, comin, and secrets.
+- [`k8s`](https://github.com/oojhome/k8s): pinned Flux bootstrap manifests, raw Kubernetes app manifests, Kubernetes secrets, and validation flake.
 - [`containers`](https://github.com/oojhome/containers): Nix OCI image definitions; CI pushes images to GHCR.
-- [`iac`](https://github.com/oojhome/iac): OpenTofu for GitHub org settings and rulesets.
+- [`iac`](https://github.com/oojhome/iac): OpenTofu/Terranix for GitHub repositories and rulesets. State is local and unmigrated; Cloudflare DNS and external resources are future work.
 - [`docs`](https://github.com/oojhome/docs): this site.
 
 ## Common commands
@@ -29,35 +29,32 @@ The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellc
 | Command | Purpose |
 | --- | --- |
 | `just bootstrap` | Switch `homelab-wsl` and wait for k3s nodes, Flux, and `hello` |
-| `just kubeconfig` | Fetch `~/.kube/homelab.yaml` from the bootstrap node |
+| `just switch homelab-wsl` | Manually switch the host (bootstrap/recovery only; prompts) |
+| `just kubeconfig` | Fetch `~/.kube/homelab.yaml` from `kube-1` |
 | `just status` | Show nodes, Flux, and `hello` status |
+| `just ci` | Run the checks used by CI |
 | `just check` | Evaluate all NixOS configurations and dev shell |
-| `just lint` | Run `statix`, `deadnix`, and `shellcheck` |
-| `just test` | Run `check` + `lint` |
-| `just edit-secrets` | Edit encrypted secrets with SOPS |
-| `just switch <host>` | Manually switch the current machine (bootstrap/recovery only; prompts) |
+| `just lint` | Run repository linters |
+| `just format` | Format repository files |
+| `just edit-secrets` | Edit encrypted guest secrets with SOPS |
 | `just update` | Update `flake.lock` inputs other than the pinned `k8s` bootstrap snapshot |
 | `just update-k8s` | Refresh the pinned `k8s` Flux bootstrap manifests in `flake.lock` |
-| `just deploy <target>` | Manual break-glass VM deploy with `deploy-rs` (e.g. `just deploy kube-1`) |
+| `just build <target>` | Build a flake package (for example `openwrt`) |
 | `just commits` | Check Conventional Commits on the branch |
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Changes go through PRs; `main` is protected.
 
-## Current hosts
+## Hosts
 
-- `homelab-wsl`: current NixOS-WSL host; runs QEMU VMs `kube-1/2/3` for k3s.
-- `homelab`: future bare-metal NixOS host (no bare-metal machine exists yet).
-
-Never switch the WSL machine to `homelab`: that removes `/etc/wsl.conf`, systemd-in-WSL, and WSL networking. Use `just bootstrap` or `just switch homelab-wsl`.
+- `homelab-wsl`: the only NixOS host; runs QEMU VMs `kube-1/2/3` for k3s.
+- The host has no SOPS secrets; guest secrets decrypt inside the k3s VMs.
 
 ## Deployment model
 
-- **NixOS updates:** `comin` runs on the host and all kube VMs, polling `gitops` `main` every 60s and activating its `nixosConfigurations.<hostname>`. Risky changes can be pushed to `testing-<hostname>` branches first; those use `test` and leave the bootloader unchanged so a reboot returns to the previous generation.
-- **Host bootstrap/recovery:** `just switch homelab-wsl` remains the guarded manual switch. Existing VMs need one manual `just deploy kube-*` to install comin; fresh VM base images already include it.
-- **Break-glass deploys:** `just deploy kube-1/2/3` use `deploy-rs` with magic rollback. Kernel/bootloader updates need a controlled reboot of the VM.
-- **Comin rollback status:** comin does not yet auto-rollback on post-deploy failure. Recover via a follow-up commit, console/boot menu, or manual generation switch.
-- **k3s and Flux bootstrap:** declarative in `gitops`. `kube-1` applies the flake-pinned Flux manifests automatically on boot; no manual kubectl apply is needed. See [Bootstrapping](bootstrapping.md).
-- **Kubernetes apps:** OCI images are built in `containers` and pushed to GHCR; manifests live in `k8s`; Flux running in k3s reconciles `apps` on `main`. See [Kubernetes](kubernetes.md).
-- **Flux upgrades:** update `gotk-components.yaml` in `k8s`, then `just update-k8s` and switch the host.
+- **NixOS updates:** `comin` runs on the host and all kube VMs, polling `gitops` `main` every 60 seconds and activating its `nixosConfigurations.<hostname>`. See [Upgrading](upgrading.md).
+- **Manual recovery:** use `just switch homelab-wsl` or `just bootstrap` for the host, and `nixos-rebuild switch --flake .#kube-N --target-host root@10.0.0.11` for a guest. See [Upgrading](upgrading.md).
+- **k3s and Flux:** `kube-1` bootstraps Flux from the flake-pinned `k8s` input on boot. Flux reconciles raw manifests under `clusters/homelab/apps`. See [Kubernetes and Flux](kubernetes.md).
+- **Kubernetes apps:** images are built in `containers` and pushed to GHCR; manifests live in `k8s`. See [Adding an application](adding-an-application.md).
+- **Flux upgrades:** merge the updated manifests in `k8s`, then bump the `k8s` input in `gitops`; `comin` on `kube-1` applies it without a host switch. See [Kubernetes and Flux](kubernetes.md).
 
-There is no self-hosted GitHub Actions runner: all workflows use GitHub-hosted runners because the repositories are public. Comin runs on future bare-metal hosts too once `hosts/homelab` has committed hardware/disko configuration.
+There is no self-hosted GitHub Actions runner; all workflows use GitHub-hosted runners because the repositories are public.
