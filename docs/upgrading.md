@@ -76,11 +76,30 @@ The documented fallback for a lost `kube-1` is rebuilding all three nodes togeth
 
 1. Stop all three VM services on the host and verify each reports `inactive`: `sudo systemctl stop vm-kube-1.service vm-kube-2.service vm-kube-3.service`, then `systemctl is-active vm-kube-1.service vm-kube-2.service vm-kube-3.service`.
 2. Remove all three state directories `/var/lib/vms/kube-1`, `/var/lib/vms/kube-2`, and `/var/lib/vms/kube-3` while all VMs are stopped. This destroys all etcd data and old SSH host keys.
-3. Start each VM briefly so the fresh image generates its new SSH host key, then collect the keys from `root@kube-1`, `root@kube-2`, and `root@kube-3`. During this window comin and k3s may fail or retry because the new keys cannot decrypt the old secrets; sshd is still available.
-4. Stop all three VM services again after collecting the keys.
-5. Replace the values of the existing `&kube-1`, `&kube-2`, and `&kube-3` anchors in `.sops.yaml` (do not append duplicates), run `nix develop . --command sops updatekeys --yes secrets/homelab.yaml`, clear stale known-hosts entries for the guest names and IPs with `ssh-keygen -R`, and merge the PR. Wait for host comin to apply the merge so the base images include the rekeyed secret.
-6. Start only `vm-kube-1.service` first and wait for `kube-1` to be Ready and Flux to be Ready on the fresh cluster.
-7. Start `vm-kube-2.service` and then `vm-kube-3.service`, one at a time; verify nodes, the etcd member list, Flux, and `hello` workloads.
+3. Clear stale known_hosts entries for all three guest names and IPs before booting the wiped VMs (or use the ephemeral SSH options below when collecting):
+
+   ```sh
+   for h in kube-1 kube-2 kube-3; do ssh-keygen -R "$h"; done
+   ssh-keygen -R 10.0.0.11
+   ssh-keygen -R 10.0.0.12
+   ssh-keygen -R 10.0.0.13
+   ```
+
+4. Start each VM briefly so the fresh image generates its new SSH host key, then collect the keys using `-o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no`:
+
+   ```sh
+   for h in kube-1 kube-2 kube-3; do
+     ssh -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no root@$h \
+       cat /etc/ssh/ssh_host_ed25519_key.pub
+   done
+   ```
+
+   During this window comin and k3s may fail or retry because the new keys cannot decrypt the old secrets; sshd is still available.
+
+5. Stop all three VM services again after collecting the keys.
+6. Replace the values of the existing `&kube-1`, `&kube-2`, and `&kube-3` anchors in `.sops.yaml` (do not append duplicates), run `nix develop . --command sops updatekeys --yes secrets/homelab.yaml`, and merge the PR. Host comin and base-image changes do not update existing copy-once VM disks; once a wiped guest is started, its own comin pulls the merged repo and switches the guest closure with the rekeyed secret.
+7. Start only `vm-kube-1.service` first and wait for `kube-1` to be Ready and Flux to be Ready on the fresh cluster.
+8. Start `vm-kube-2.service` and then `vm-kube-3.service`, one at a time; verify nodes, the etcd member list, Flux, and `hello` workloads.
 
 See the `gitops` README for the full three-node rebuild sequence and current host commands.
 
