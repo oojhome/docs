@@ -16,11 +16,13 @@ Normal updates flow through `gitops` `main` and comin; there is no deploy-rs or 
   nixos-rebuild switch --flake .#kube-3 --target-host root@10.0.0.13
   ```
 
+  The VMs run `-nographic`, so there is no interactive VM console or boot menu. If guest networking or boot is broken, remote `nixos-rebuild` and guest-side generation selection are unavailable; use host-level recovery on `homelab-wsl`, including stopping the `vm-kube-N` service and resetting `/var/lib/vms/<name>/` if needed. Resetting a guest disk is destructive, removes its etcd membership/state, and generates a new SSH host key that must be enrolled before it can rejoin. See the `gitops` README for the full host-level reset procedure.
+
 - Restart-required host changes (VM memory/CPU, QEMU args): host switches do not restart running VMs (`restartIfChanged = false`). Each VM runs as a `vm-kube-N` systemd unit on the host; restart the affected unit deliberately, one VM at a time, for example `sudo systemctl restart vm-kube-1`. VM base images are copied into each VM disk once.
 
 ## Rolling reboot
 
-Schedule kernel or bootloader reboots one node at a time in the order `kube-2`, `kube-3`, then `kube-1` last. `~/.kube/homelab.yaml` from `just kubeconfig` points at `kube-1` (`10.0.0.11`), so do not reboot `kube-1` until kubeconfig points at another healthy server.
+Schedule kernel or bootloader reboots one node at a time in the order `kube-2`, `kube-3`, then `kube-1` last. `~/.kube/homelab.yaml` from `just kubeconfig` points at the configured bootstrap guest (`kube-1`, currently `10.0.0.11`), so do not reboot that guest until kubeconfig points at another healthy server.
 
 For `kube-2`:
 
@@ -60,7 +62,7 @@ The SSH connection closing with a non-zero status during reboot is expected. The
 
 ## k3s / etcd
 
-Comin updates all three kube VMs independently. A k3s package or config bump restarts `k3s` on every node, so do not let all three apply simultaneously. etcd snapshots and restore are not automated or documented yet; take a manual k3s etcd snapshot before a k3s upgrade if you need a rollback point.
+Comin updates all three kube VMs independently. A k3s package or config bump restarts `k3s` on every node, so do not let all three apply simultaneously. There is no automated etcd snapshot or documented restore procedure; if you need a rollback point, take a manual k3s etcd snapshot before starting a k3s upgrade.
 
 1. Test the bump on `kube-1` with a `testing-kube-1` branch. comin applies it with `switch-to-configuration test`, so this checks k3s health only; test mode does not stage the bootloader and does not verify reboot-safety.
 2. Suspend comin on the other nodes before merging:
@@ -77,7 +79,7 @@ Comin updates all three kube VMs independently. A k3s package or config bump res
 
 ## Rollback notes
 
-Comin has no automatic post-deploy rollback yet. For a bad `main` change, recover with a follow-up commit, console/boot-menu generation selection, `just switch` for the host, or the guest recovery command above.
+Comin has no automatic post-deploy rollback yet. With healthy guest networking, recover with a follow-up commit, `just switch` for the host, or the guest `nixos-rebuild` recovery command above. For a guest that cannot boot or reach the network, there is no interactive console or boot menu; recover from the host by stopping its `vm-kube-N` service and resetting `/var/lib/vms/<name>/` if needed, then re-enroll its new SSH host key before rejoining.
 
 ## Flux and application updates
 
