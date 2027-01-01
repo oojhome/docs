@@ -20,18 +20,19 @@ The dev shell provides `just`, `nh`, `nixfmt-tree`, `statix`, `deadnix`, `shellc
 
 - [`gitops`](https://github.com/oojhome/gitops): NixOS configuration for the `homelab-wsl` host and `kube-1/2/3` guests, shared modules, k3s, Flux bootstrap, comin, and secrets.
 - [`k8s`](https://github.com/oojhome/k8s): pinned Flux bootstrap manifests, raw Kubernetes app manifests, Kubernetes secrets, and validation flake.
-- [`containers`](https://github.com/oojhome/containers): Nix OCI image definitions; CI pushes images to GHCR.
+- [`containers`](https://github.com/oojhome/containers): Nix OCI image definitions; CI validates and pushes images to GHCR.
 - [`iac`](https://github.com/oojhome/iac): OpenTofu/Terranix for GitHub repositories and rulesets. State is local and unmigrated; Cloudflare DNS and external resources are future work.
 - [`docs`](https://github.com/oojhome/docs): this site.
+- [`.github`](https://github.com/oojhome/.github): organization profile, community health files, and reusable workflows.
 
 ## Common commands
 
 | Command | Purpose |
 | --- | --- |
-| `just bootstrap` | Switch `homelab-wsl` and wait for k3s nodes, Flux, and `hello` |
-| `just switch homelab-wsl` | Manually switch the host (bootstrap/recovery only; prompts) |
+| `just bootstrap` | Switch the host and wait for k3s nodes and Flux |
+| `just switch` | Manually switch `homelab-wsl` (bootstrap/recovery only; prompts) |
 | `just kubeconfig` | Fetch `~/.kube/homelab.yaml` from `kube-1` |
-| `just status` | Show nodes, Flux, and `hello` status |
+| `just status` | Show nodes and Flux status |
 | `just ci` | Run the checks used by CI |
 | `just check` | Evaluate all NixOS configurations and dev shell |
 | `just lint` | Run repository linters |
@@ -52,7 +53,7 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/). Cha
 ## How it fits together
 
 - **NixOS updates and recovery:** comin on the host and guests pulls `gitops` `main`; manual host and guest recovery commands are in [Upgrading](upgrading.md).
-- **Cluster and Flux:** `kube-1` bootstraps Flux from the pinned `k8s` input and Flux reconciles raw manifests under `clusters/homelab/apps`; see [Kubernetes and Flux](kubernetes.md).
+- **Cluster and Flux:** `kube-1` deploys Flux from k3s manifests generated from the pinned `k8s` input and Flux reconciles raw manifests under `clusters/homelab/apps`; see [Kubernetes and Flux](kubernetes.md).
 - **Applications:** add images in `containers` and raw manifests in `k8s`; see [Adding an application](adding-an-application.md).
 - **Secrets:** SOPS/age protects guest secrets and Kubernetes secrets; the host has no SOPS configuration. See [Secrets and backups](secrets-and-backups.md).
 
