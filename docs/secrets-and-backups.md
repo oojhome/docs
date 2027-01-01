@@ -1,5 +1,7 @@
 # Secrets and backups
 
+This page covers SOPS/age keys and secret operations only. The homelab does not currently implement or document etcd snapshots and restore, PVC or other Kubernetes state backups, or rotation procedures for `k3s_cluster_token` and `flux_sops_age_key`.
+
 ## How secrets are managed
 
 Secrets are managed with `sops-nix` on the k3s guests in `oojhome/gitops`. Encrypted secrets live in `secrets/homelab.yaml`, and `.sops.yaml` lists raw SSH public-key recipients:
@@ -7,11 +9,11 @@ Secrets are managed with `sops-nix` on the k3s guests in `oojhome/gitops`. Encry
 - **admin**: `~/.ssh/id_ed25519.pub`
 - **kube-1/2/3 guests**: each VM's `/etc/ssh/ssh_host_ed25519_key.pub`
 
-The `homelab-wsl` host has no `sops-nix` configuration and is not a SOPS recipient.
+Every recipient key can decrypt secrets and rekey recipients. The admin key is the only recipient outside the VMs. The `homelab-wsl` host has no `sops-nix` configuration and is not a SOPS recipient.
 
 `modules/secrets.nix` derives the ed25519 key path from `config.services.openssh.hostKeys` and passes it to `sops.age.sshKeyFile` (native SSH support in age). No key conversion and no `/var/lib/sops-nix` age key is created.
 
-On k3s guests, `sops-nix` decrypts `secrets/homelab.yaml` during activation using the guest's own SSH host key. `k3s_cluster_token` is consumed at `/run/secrets/k3s_cluster_token`; the host does not stage or share it. `flux_sops_age_key` is decrypted on `kube-1` for the Flux sops template.
+On k3s guests, `sops-nix` decrypts `secrets/homelab.yaml` during activation using the guest's own SSH host key. `k3s_cluster_token` is consumed at `/run/secrets/k3s_cluster_token`; the host does not stage or share guest secrets. `flux_sops_age_key` is decrypted on `kube-1` for the Flux sops template.
 
 The public `gitops` repo is read by `comin` over HTTPS and needs no Git credentials. Never commit a token or place it directly in Nix.
 
@@ -28,7 +30,7 @@ nix develop . --command sops secrets/homelab.yaml
 
 Declare each secret in a NixOS module with `sops.secrets.<name> = { ... };` and reference `config.sops.secrets.<name>.path`.
 
-`secrets/homelab.yaml` contains `k3s_cluster_token` for the three k3s nodes and `flux_sops_age_key` for Flux. The host does not mount `/run/k3s-token` or `/run/secrets` into guests.
+`secrets/homelab.yaml` contains `k3s_cluster_token` for the three k3s nodes and `flux_sops_age_key` for Flux.
 
 ## Kubernetes secrets with Flux
 
@@ -62,19 +64,22 @@ rm -f "$age_key"
 unset age_key
 ```
 
-To update an existing Kubernetes secret, edit it in place, commit and merge, then restart the Deployment because `envFrom` Secret changes do not roll pods automatically:
+To update an existing Kubernetes secret, edit it in place, commit and merge, then wait for Flux to reconcile before restarting the Deployment because `envFrom` Secret changes do not roll pods automatically:
 
 ```sh
-nix develop --command kubectl --kubeconfig ~/.kube/homelab.yaml -n <app> rollout restart deployment/<app>
+export KUBECONFIG="$HOME/.kube/homelab.yaml"
+nix develop --command flux reconcile kustomization flux-system --with-source
+nix develop --command kubectl -n flux-system wait kustomization/flux-system --for=condition=Ready --timeout=120s
+nix develop --command kubectl -n <app> rollout restart deployment/<app>
 ```
 
-Back up the cluster age key along with the rest of `secrets/homelab.yaml`; the admin key can decrypt and rekey it. Never commit plaintext Kubernetes secrets.
+Back up the cluster age key along with the rest of `secrets/homelab.yaml`; the admin key or a guest host key can decrypt and rekey it. Never commit plaintext Kubernetes secrets.
 
-## Backups and recovery
+## Key recovery and rotation
 
-The admin SSH key (`~/.ssh/id_ed25519`) is the critical key: it can decrypt every secret and is the only key that can rekey recipients. Back it up offline in a password manager or encrypted media. If it is lost and no other admin recipient exists, encrypted secrets cannot be recovered.
+The admin SSH key (`~/.ssh/id_ed25519`) is the only SOPS recipient outside the VMs, so back it up offline in a password manager or encrypted media. It can decrypt every secret and rekey recipients. Guest SSH host keys are also recipients and can decrypt and rekey secrets from inside their guest, but they live on the VM disks. If the admin key is lost, recovery requires a surviving guest host key that is listed in `.sops.yaml` and still present on its VM disk; if the admin key and all guest host keys are lost, encrypted secrets cannot be recovered.
 
-Guest SSH host keys live on each VM's writable disk under `/etc/ssh/` and persist across reboots. The admin key can recover or rekey secrets, but each guest still needs its own enrolled host key on disk to decrypt secrets at activation. Back up guest host keys separately if you need the same SSH host identity after restoring a disk.
+Guest SSH host keys live on each VM's writable disk under `/etc/ssh/` and persist across reboots. The admin key can recover or rekey secrets, but each guest still needs its own enrolled host key on disk to decrypt secrets at activation. Back up guest host keys separately if you need the same SSH host identity or a recovery recipient after restoring a disk.
 
 Never commit private keys to git or bake them into disk images.
 
@@ -90,7 +95,7 @@ ssh-keygen -R 10.0.0.11
 To let a k3s VM decrypt secrets again:
 
 1. On the new VM, read `/etc/ssh/ssh_host_ed25519_key.pub`.
-2. In `.sops.yaml`, add the new public key as an anchor under `keys` and reference the anchor in the `creation_rules` entry for `secrets/.*\.yaml$` under `key_groups[].age`, alongside the admin and existing guest keys:
+2. In `.sops.yaml`, replace the old guest anchor value under `keys` with the new public key (or add a new anchor and remove the old one). Update the `creation_rules` entry for `secrets/.*\.yaml$` so `key_groups[].age` references the new anchor and no longer lists the old guest recipient. Leaving the old recipient listed keeps the old key able to decrypt, and appending the new key without updating `key_groups` is insufficient. For example:
 
    ```yaml
    keys:
@@ -104,7 +109,7 @@ To let a k3s VM decrypt secrets again:
              - *kube-1
    ```
 
-3. Re-wrap the existing encrypted data key without re-entering secrets:
+3. Re-wrap the existing encrypted data key for the remaining recipients without re-entering secrets. Run this from the dev shell using the admin key or another current recipient key:
 
    ```sh
    nix develop . --command sops updatekeys --yes secrets/homelab.yaml

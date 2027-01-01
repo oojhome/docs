@@ -11,4 +11,8 @@ Documentation for the `oojhome` homelab: a NixOS-WSL host running three k3s VMs,
 - [Adding an application](adding-an-application.md): build an image and add raw manifests.
 - [Secrets and backups](secrets-and-backups.md): SOPS/age, Kubernetes secrets, and recovery.
 
+## Documentation scope
+
+This site owns cross-repo operational runbooks and architecture guidance. Each repository README remains the local reference for that repository's layout and commands. If a repository README differs, follow the README for local commands and open a follow-up PR to reconcile the documentation.
+
 Infrastructure source lives in [`oojhome/gitops`](https://github.com/oojhome/gitops).
