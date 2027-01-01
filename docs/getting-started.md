@@ -37,7 +37,7 @@ Each repository has its own flake and dev shell; `nix develop` inside the releva
 | --- | --- |
 | `just bootstrap` | Switch the host and wait for configured k3s nodes and Flux |
 | `just switch` | Manually switch `homelab-wsl` (bootstrap/recovery only; prompts) |
-| `just kubeconfig` | Fetch `~/.kube/homelab.yaml` from `kube-1` |
+| `just kubeconfig` | Fetch `~/.kube/homelab.yaml` from the configured bootstrap guest (currently `kube-1`) |
 | `just status` | Show nodes and Flux status |
 | `just ci` | Run `check`, `lint`, and format check used by CI |
 | `just check` | Evaluate all NixOS configurations and dev shell |
