@@ -22,7 +22,7 @@ Each guest's systemd-networkd matches its interface by MAC address and applies a
 
 Per-guest `homelab.vm` holds only IP, MAC, and resources. Do not add per-guest gateway, prefix, or DNS options back; changing `network.nix` should move the bridge and every guest together. Adding a guest means a unique IP and MAC and an entry in `homelab.guests`.
 
-`just kubeconfig` and `nixos-rebuild --target-host` rely on guest names resolving on `homelab` itself via host `/etc/hosts`. They are not expected to resolve on your laptop. SSH to guests is root with the admin key; guest host keys are not verified by kubeconfig because they live in the persistent `/etc` volume and change on reset.
+`just kubeconfig` relies on guest names resolving on `homelab` itself via host `/etc/hosts`. They are not expected to resolve on your laptop. SSH to guests is root with the admin key; guest host keys are not verified by kubeconfig because they live in the persistent `/etc` volume and change on reset.
 
 ## Firewall boundary
 

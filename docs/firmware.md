@@ -14,7 +14,7 @@ OpenWrt package evaluation hits IFD in `nix-openwrt-imagebuilder` on Linux, so `
 
 ```sh
 nix develop
-just build openwrt
+just build openwrt-ax3000t
 ```
 
 The firmware workflow, `.github/workflows/firmware.yml`, builds the image on pull requests and pushes to `main`, and publishes a versioned GitHub Release when a `firmware-v*` tag is pushed. Release assets include the image and `SHA256SUMS`. All builds run on GitHub-hosted runners; there is no self-hosted runner and no Cachix or Attic cache.

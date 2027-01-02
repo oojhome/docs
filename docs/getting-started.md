@@ -29,7 +29,7 @@ Run `just --list` for everything. The ones I actually use:
 | `just rollout-microvms` | Health-gated restart of `kube-2`, `kube-3`, `kube-1` |
 | `just edit-secrets` | Edit guest secrets |
 | `just update` / `just update-k8s` | Bump flake inputs, or just the `k8s` snapshot |
-| `just build openwrt` | Build the Xiaomi AX3000T firmware image |
+| `just build openwrt-ax3000t` | Build the Xiaomi AX3000T firmware image |
 | `just update-router` | Verify checksum and sysupgrade the router over SSH |
 | `just ci` | What CI runs |
 
@@ -39,7 +39,7 @@ Commits use Conventional Commits and everything goes through a PR.
 
 There is one physical host, `homelab`, a bare-metal NixOS machine running three microvm.nix QEMU guests (`kube-1/2/3`). It is a pure hypervisor plus host comin controller: k3s only runs inside the guests, and the host has no SOPS secrets. Guests have no comin either; the host stages their runners so there is one reconciler.
 
-Run host-scoped commands (`just switch`, `just bootstrap`, `just rollout-microvms`, `just kubeconfig`, `just status`, guest `nixos-rebuild`, `just update-router`) on `homelab` itself. That is where `/etc/hosts`, the `virbr0` bridge, and the microVM state under `/var/lib/microvms/<name>/` exist.
+Run host-scoped commands (`just switch`, `just bootstrap`, `just rollout-microvms`, `just kubeconfig`, `just status`, `just update-router`) on `homelab` itself. That is where `/etc/hosts`, the `virbr0` bridge, and the microVM state under `/var/lib/microvms/<name>/` exist.
 
 See [Architecture](architecture.md) for why the setup looks like this, and [Bootstrapping](bootstrapping.md) for a fresh install.
 

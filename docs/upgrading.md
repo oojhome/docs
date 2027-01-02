@@ -39,13 +39,7 @@ just bootstrap
 
 `just switch` checks that the current static hostname is `homelab`, asks for confirmation, and switches the host. It refuses other hostnames. `just bootstrap` runs that switch and then waits for the configured guest count to be Ready and Flux to be Ready. Both are bootstrap/recovery paths; normal changes come from merging to `main`.
 
-Guest recovery, run from the repo root on `homelab` where guest names resolve:
-
-```sh
-nixos-rebuild switch --flake .#kube-1 --target-host root@kube-1
-```
-
-`nixos-rebuild` is available on NixOS, not from the dev shell itself. Guests are headless microVMs with no interactive boot menu. If guest networking is broken or a guest cannot boot, remote `nixos-rebuild` and guest-side boot rollback are unavailable; recover from the host instead, including a joiner reset if needed. Do not reset `kube-1` standalone; it needs the full three-node rebuild or the official snapshot-restore procedure.
+Guest recovery happens from the host. Guests are headless microVMs with a read-only shared `/nix/store` and no guest comin, so `nixos-rebuild --target-host` cannot switch them in place. A host switch stages the new runner under `/var/lib/microvms/<name>/current`; restart the affected guest with `sudo systemctl restart microvm@<name>.service` (or use `just rollout-microvms` on a healthy cluster). If a guest cannot boot or its networking is broken, recover from the host, including a joiner reset if needed. Do not reset `kube-1` standalone; it needs the full three-node rebuild or the official snapshot-restore procedure.
 
 Host reboot is the big caveat: `homelab` is a single physical failure domain. A host reboot, kernel update, power loss, or host disk failure stops all three guests together. Host kernel and bootloader changes need a controlled host reboot that comin will not perform. Guests come back from the staged runners, but expect downtime and a full etcd/API restart. Plan host reboots during a quiet window, and remember that guest workloads need their own replication and disruption budgets if they should survive a node restart.
 
@@ -53,7 +47,7 @@ Host Nix GC is automatic: weekly, deleting generations older than 14 days, with 
 
 ## Rollback
 
-Comin does not auto-rollback. Fix forward with a commit, or use `just switch` or guest `nixos-rebuild` while the node still has network access. If a guest cannot boot, recover from the host, including a reset as below.
+Comin does not auto-rollback. Fix forward with a commit, or use `just switch` for the host while it still has network access. If a guest cannot boot, recover from the host, including a reset as below.
 
 For host changes tested on `testing-homelab`, `test` mode leaves the bootloader alone, so a host reboot returns to the previous host generation. That does not roll back a guest that was already restarted onto a staged runner; revert the commit and roll the guest again, or fix forward. A root filesystem or kernel regression that leaves the host unreachable needs console recovery, not comin.
 
