@@ -8,9 +8,12 @@ copyright = "oojhome"
 nav = [
   { "Home" = "index.md" },
   { "Getting started" = "getting-started.md" },
+  { "Architecture" = "architecture.md" },
   { "Bootstrapping" = "bootstrapping.md" },
   { "Upgrading" = "upgrading.md" },
   { "Kubernetes and Flux" = "kubernetes.md" },
+  { "Networking" = "networking.md" },
+  { "Firmware" = "firmware.md" },
   { "Adding an application" = "adding-an-application.md" },
   { "Secrets and backups" = "secrets-and-backups.md" },
 ]
